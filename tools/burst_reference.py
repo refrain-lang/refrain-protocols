@@ -114,11 +114,36 @@ def load_bids_rest(root: str, site: str = "CZ", reference=("M1", "M2"), fs: floa
 
 
 def surrogate(x: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Same amplitude spectrum, uniformly random phases."""
-    X = np.fft.rfft(x)
-    ph = rng.uniform(0, 2 * np.pi, len(X))
+    """Same amplitude spectrum, uniformly random phases.
+
+    `x` is one signal, or samples x channels. Every channel is rotated by the
+    SAME random phase at each frequency, so cross-spectra survive and any
+    linear montage of the surrogate channels (a referential difference, say)
+    has exactly the spectrum that montage has in the recording. A draw per
+    channel would hand the engine a montage with a different spectrum; so
+    would replacing each channel's phase outright, which phase-locks them.
+
+    The rotation is taken relative to the first channel that carries signal,
+    which makes that channel `|X| e^(i phi)` - the single-signal form, bit for
+    bit - and is still a uniform random rotation, since phi is.
+    """
+    X = np.fft.rfft(x, axis=0)
+    ph = rng.uniform(0, 2 * np.pi, X.shape[0])
     ph[0] = 0.0
-    return np.fft.irfft(np.abs(X) * np.exp(1j * ph), n=len(x))
+    if x.shape[0] % 2 == 0:
+        ph[-1] = 0.0  # the Nyquist bin of an even-length signal is real; rotating it would change its amplitude
+    rot = np.exp(1j * ph)
+    if X.ndim == 1:
+        return np.fft.irfft(np.abs(X) * rot, n=x.shape[0])
+    live = np.flatnonzero(np.abs(X).sum(axis=0) > 0)
+    if not len(live):
+        return np.zeros_like(x, dtype=float)
+    ref = X[:, live[0]]
+    mag = np.abs(ref)
+    unit = np.where(mag > 0, ref / np.where(mag > 0, mag, 1.0), 1.0)
+    Y = X * (rot * np.conj(unit))[:, None]
+    Y[:, live[0]] = mag * rot
+    return np.fft.irfft(Y, n=x.shape[0], axis=0)
 
 
 def runs(mask: np.ndarray) -> list[tuple[int, int]]:

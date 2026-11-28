@@ -29,8 +29,28 @@ these recordings outlast `block1` and a rest phase mutes every output. Nothing
 else in the protocol is touched. The first 130 s are not scored: a 2 min
 percentile window is still filling.
 
+References are computed on the engine's own montaged input (its `raw`
+stream), never on a channel picked by name: a referential montage is a
+channel difference, and scoring against the wrong signal halved a catch rate
+in this project once already.
+
+Two corpora, exactly one of:
+
     BURST_CORPUS=/path/to/ds003478 python tools/score_burst_trigger.py \\
         protocols/eeg/smr_burst.refrain protocols/eeg/smr_consolidated.refrain
+
+    BURST_SESSIONS=/path/to/sessions python tools/score_burst_trigger.py \\
+        protocols/eeg/smr_burst.refrain protocols/eeg/smr_consolidated.refrain
+
+`BURST_SESSIONS` is a recorder session folder (raw.xdf, feedback-session.json)
+or a folder of them. Each is resolved the way the recorder resolved it - its
+amp profile, its site and its modes - so the protocol named on the command
+line is replayed over that session's EEG whatever protocol was running when
+it was recorded. A session recorded on `smr_consolidated` scores `smr_burst`
+as well as one recorded on `smr_burst` does. Logged control changes, pauses
+and phase changes are NOT followed: this asks what a rule does on that EEG at
+its defaults, not what the session did. Sessions are reported BY POSITION,
+never by folder name, because a folder name can identify a person.
 
     BURST_MIN_GAP_MS   apply a minimum gap between fires IN PYTHON (default 0:
                        score what the protocol itself declares)
@@ -55,7 +75,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import refrain  # noqa: E402
 from burst_reference import FS, REFERENCES, bids_subjects, load_bids_rest, surrogate  # noqa: E402
 from measure_envelopes import load_amp_profile, resolve  # noqa: E402
-from session_report.replay import step_through  # noqa: E402
+from session_report.replay import GAP_RESET_S, step_through  # noqa: E402
+from session_report.session import load_session, resolve_for_session  # noqa: E402
 
 HEAD_S, TAIL_S = 130.0, 6.0
 ONE_PHASE = '  session {\n    phases = [ phase { name = "run"; duration = 60 min } ]\n  }\n'
@@ -105,48 +126,107 @@ def score(fires: np.ndarray, events: list, lo: int, hi: int, w: int) -> dict:
                 caught=caught, inside=inside, lags=lags, chance=float(near[lo:hi].mean()))
 
 
-def _prepare(protocols: list[str], subst: dict, work: str) -> dict:
-    amp = load_amp_profile(os.path.join(os.path.dirname(refrain.__file__), "amp_profiles", "brainbit_flex.json"))
-    irs = {}
+def _copies(protocols: list[str], subst: dict, work: str) -> dict[str, str]:
+    """A one-phase copy of each protocol, placeholders filled; the paths to resolve."""
+    out = {}
     for p in protocols:
         text = one_phase(pathlib.Path(p).read_text())
         for k, v in subst.items():
             text = text.replace(f"__{k}__", v)
-        tmp = os.path.join(work, os.path.basename(p))
-        pathlib.Path(tmp).write_text(text)
-        irs[p] = resolve(refrain.parse_file(tmp), amp)
-        if float(irs[p].requires.sample_rate_chosen_hz) != FS:
-            raise SystemExit(f"{p}: resolves to {irs[p].requires.sample_rate_chosen_hz} Hz, the references assume {FS}")
-    return irs, tuple(sorted(amp.channel_names()))
+        out[p] = os.path.join(work, os.path.basename(p))
+        pathlib.Path(out[p]).write_text(text)
+    return out
+
+
+def session_folders(root: str) -> list[str]:
+    """`root` if it is a session folder, else every session folder directly inside it."""
+    is_session = lambda d: os.path.isfile(os.path.join(d, "raw.xdf"))  # noqa: E731
+    if is_session(root):
+        return [root]
+    return sorted(d for d in (os.path.join(root, n) for n in os.listdir(root)) if is_session(d))
+
+
+def load_recorder_session(folder: str):
+    """(session, EEG as samples x session channels, notes) for one recorder session.
+
+    Chunks are concatenated. A hole between chunks longer than the replay's
+    own reset threshold is counted in the notes and otherwise ignored: the
+    filters ring across it for under a second, against minutes scored.
+    """
+    session = load_session(pathlib.Path(folder))
+    notes = list(session.notes)
+    data = np.concatenate([np.asarray(c, dtype=float) for c in session.chunks]) if session.chunks else np.zeros((0, 0))
+    starts = session.chunk_starts
+    holes = sum(1 for k in range(1, len(starts))
+                if len(session.chunks[k - 1])
+                and starts[k] - (starts[k - 1] + len(session.chunks[k - 1]) / session.fs) > GAP_RESET_S)
+    if holes:
+        notes.append(f"{holes} gap(s) longer than {GAP_RESET_S:g} s between EEG chunks, scored through")
+    return session, data[: len(data) // 2 * 2], notes
+
+
+def _bids_recording(root: str, sub: str, copies: dict[str, str]):
+    amp = load_amp_profile(os.path.join(os.path.dirname(refrain.__file__), "amp_profiles", "brainbit_flex.json"))
+    chans = tuple(sorted(amp.channel_names()))
+    (_, x, _), = list(load_bids_rest(root, only=sub))
+    X = np.zeros((len(x), len(chans)))
+    X[:, [c.upper() for c in chans].index("CZ")] = x  # the profile's reference is "device": the montage is the channel
+    irs = {p: resolve(refrain.parse_file(tmp), amp) for p, tmp in copies.items()}
+    return X, chans, irs, []
+
+
+def _session_recording(folder: str, copies: dict[str, str]):
+    session, data, notes = load_recorder_session(folder)
+    if abs(session.fs - FS) > 0.01:
+        raise ValueError(f"recorded at {session.fs:g} Hz; the references assume {FS:g}")
+    irs, chans = {}, None
+    for p, tmp in copies.items():
+        irs[p], _, chans = resolve_for_session(session, pathlib.Path(tmp))
+    index = {c.upper(): i for i, c in enumerate(session.channel_names)}
+    X = np.column_stack([data[:, index[c.upper()]] if c.upper() in index else np.zeros(len(data)) for c in chans])
+    return X, chans, irs, notes
 
 
 def _one(job) -> dict:
     """One recording, every protocol, as recorded and as its surrogate."""
-    root, sub, index, protocols, refs, windows, gap, subst, work = job
-    irs, chans = _prepare(protocols, subst, work)
-    (_, x, _), = list(load_bids_rest(root, only=sub))
-    s = surrogate(x, np.random.default_rng(42 + index))  # per recording, so the order of work cannot change it
-    lo, hi = int(HEAD_S * FS), len(x) - int(TAIL_S * FS)
+    kind, where, name, index, protocols, refs, windows, gap, subst, work = job
+    copies = _copies(protocols, subst, os.path.join(work, f"r{index}"))
+    try:
+        X, chans, irs, notes = (_bids_recording(where, name, copies) if kind == "bids"
+                                else _session_recording(where, copies))
+    except Exception as exc:  # one unreadable session must not sink the run
+        # The message can quote the path, and a session folder's name can
+        # identify a person; it is reported by position, so the path goes.
+        why = str(exc).replace(where, "<recording>") if kind == "session" else str(exc)
+        return {"skipped": f"{type(exc).__name__}: {why}"}
+    lo, hi = int(HEAD_S * FS), len(X) - int(TAIL_S * FS)
+    if hi - lo < 60 * FS:
+        return {"skipped": f"{len(X) / FS:.0f} s long; needs {HEAD_S + TAIL_S + 60:.0f} s or more"}
+    for p in protocols:
+        if float(irs[p].requires.sample_rate_chosen_hz) != FS:
+            return {"skipped": f"{os.path.basename(p)} resolves to {irs[p].requires.sample_rate_chosen_hz} Hz"}
+    S = surrogate(X, np.random.default_rng(42 + index))  # per recording, so the order of work cannot change it
     mins = (hi - lo) / FS / 60.0
-    truth = {r: REFERENCES[r](x) for r in refs}
-    cz = [c.upper() for c in chans].index("CZ")
     cn = int(round(0.05 * FS))
-    out = {}
+    truth = None
+    out: dict = {"notes": notes}
     for p in protocols:
         got, o = {}, {"rate": {}, "sc": {}}
-        for tag, sig in (("real", x), ("noise", s)):
-            X = np.zeros((len(sig), len(chans)))
-            X[:, cz] = sig  # the BrainBit profile's reference is "device": the montage is the channel
-            res = step_through(irs[p], FS, chans, (X[k: k + cn] for k in range(0, len(sig) - cn + 1, cn)),
-                               skip_warmup=True, keep_streams={"reward.event.holds"})
+        for tag, sig in (("real", X), ("noise", S)):
+            res = step_through(irs[p], FS, chans, (sig[k: k + cn] for k in range(0, len(sig) - cn + 1, cn)),
+                               skip_warmup=True, keep_streams={"reward.event.holds", "raw"})
+            if tag == "real" and truth is None:
+                if "raw" not in res.streams:
+                    return {"skipped": f"{os.path.basename(p)} has no input stream named `raw`"}
+                truth = {r: REFERENCES[r](np.asarray(res.streams["raw"], dtype=float)) for r in refs}
             got[tag], rt = trains(res, lo, hi, gap)
             if tag == "real":
                 o["rt"] = 100.0 * rt
-        for name in ("chime", "onset"):
-            o["rate"][name] = (len(got["real"][name]) / mins, len(got["noise"][name]) / mins)
+        for kind_ in ("chime", "onset"):
+            o["rate"][kind_] = (len(got["real"][kind_]) / mins, len(got["noise"][kind_]) / mins)
             for r in refs:
                 for w in windows:
-                    o["sc"][(name, r, w)] = score(got["real"][name], truth[r], lo, hi, int(round(w / 1000.0 * FS)))
+                    o["sc"][(kind_, r, w)] = score(got["real"][kind_], truth[r], lo, hi, int(round(w / 1000.0 * FS)))
         out[p] = o
     return out
 
@@ -155,8 +235,8 @@ def main() -> int:
     from concurrent.futures import ProcessPoolExecutor
 
     protocols = sys.argv[1:]
-    root = os.environ.get("BURST_CORPUS", "")
-    if not protocols or not root:
+    root, sess = os.environ.get("BURST_CORPUS", ""), os.environ.get("BURST_SESSIONS", "")
+    if not protocols or bool(root) == bool(sess):
         print(__doc__)
         return 2
     refs = os.environ.get("BURST_REFS", "ridge3,ridge5,amp2.5,circular").split(",")
@@ -164,22 +244,40 @@ def main() -> int:
     gap = int(round(float(os.environ.get("BURST_MIN_GAP_MS", "0")) / 1000.0 * FS))
     subst = dict(kv.split("=", 1) for kv in os.environ.get("BURST_SUBST", "").split(",") if kv)
     work = tempfile.mkdtemp(prefix="burst-")
-    _prepare(protocols, subst, work)  # fail on a bad protocol before any replay starts
-    subs = bids_subjects(root)
-    jobs = [(root, sub, i, protocols, refs, windows, gap, subst, work) for i, sub in enumerate(subs)]
+    for p in protocols:  # fail on a file with no session block before any replay starts
+        one_phase(pathlib.Path(p).read_text())
+    if root:
+        items = [("bids", root, sub, sub) for sub in bids_subjects(root)]
+    else:
+        folders = session_folders(sess)
+        items = [("session", f, "", f"session {i + 1} of {len(folders)}") for i, f in enumerate(folders)]
+    if not items:
+        print("no recordings found")
+        return 2
+    jobs = [(kind, where, name, i, protocols, refs, windows, gap, subst, work)
+            for i, (kind, where, name, _) in enumerate(items)]
+    for i in range(len(jobs)):
+        os.makedirs(os.path.join(work, f"r{i}"), exist_ok=True)
     acc: dict = {p: {"rt": [], "rate": {"chime": [], "onset": []}, "sc": {}} for p in protocols}
+    n_rec = 0
     # The engine's rolling percentile is O(window) per sample, so one replay of
     # eight minutes takes most of a minute; recordings are independent.
     with ProcessPoolExecutor(max_workers=int(os.environ.get("BURST_JOBS", "6"))) as pool:
-        for sub, got in zip(subs, pool.map(_one, jobs)):
+        for (_, _, _, label), got in zip(items, pool.map(_one, jobs)):
+            if "skipped" in got:
+                print(f"  {label} SKIPPED: {got['skipped']}", flush=True)
+                continue
+            n_rec += 1
             for p in protocols:
                 acc[p]["rt"].append(got[p]["rt"])
                 for name in ("chime", "onset"):
                     acc[p]["rate"][name].append(got[p]["rate"][name])
                 for key, val in got[p]["sc"].items():
                     acc[p]["sc"].setdefault(key, []).append(val)
-            print(f"  {sub} done", flush=True)
-    n_rec = len(subs)
+            print(f"  {label} done" + "".join(f"\n    note: {n}" for n in got["notes"]), flush=True)
+    if not n_rec:
+        print("nothing scored")
+        return 1
 
     print(f"\nn={n_rec} recordings, refrain {refrain.__version__}, "
           f"min gap applied in Python: {gap / FS * 1000:.0f} ms")

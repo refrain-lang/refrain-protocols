@@ -229,6 +229,38 @@ python tools/score_burst_trigger.py protocols/eeg/smr_burst.refrain protocols/ee
 BURST_SUBST=WAXPCT=93 BURST_MIN_GAP_MS=1000 python tools/score_burst_trigger.py tools/variants/wax_pctbar_levelonly.refrain
 ```
 
+## Scoring recorded sessions
+
+The same scorer takes recorder sessions, which is the measurement the tables
+above cannot stand in for — those are untrained adults at rest:
+
+```sh
+BURST_SESSIONS=/path/to/sessions python tools/score_burst_trigger.py \
+    protocols/eeg/smr_burst.refrain protocols/eeg/smr_consolidated.refrain
+```
+
+`BURST_SESSIONS` is one session folder (`raw.xdf`, `feedback-session.json`) or
+a folder of them. Each session is resolved the way the recorder resolved it —
+its amp profile, its training site, its modes — and the protocols on the
+command line are replayed over its EEG, whatever protocol was running when it
+was recorded. So a session recorded on `smr_consolidated` is as useful as one
+recorded on `smr_burst`. Logged control changes, pauses and phase changes are
+not followed: the question is what a rule does on that EEG at its defaults.
+References are computed on the engine's own montaged input, and the surrogate
+rotates every channel together so a referential montage keeps its spectrum.
+
+A session needs 196 s or more (130 s of percentile warm-up, then at least a
+minute scored); shorter ones are skipped and say so. Sessions are reported by
+position, never by folder name. **No session, session folder name, or output
+that names one belongs in this repository.**
+
+What to read first: `real/noise` on the chime, and `ridge5` events per minute
+from `tools/burst_reference.py`'s rule. If trained SMR is burst-like, those
+are the two numbers that will be well above what resting EEG gave here (1.75
+and 0.42 a minute).
+
+## The ablation arms
+
 The ablation rows are `smr_burst.refrain` with one substitution each: the
 `above("smr_dominance", 1.0)` line deleted; `dwell_rearm(... rearm: 300 ms)`
 replaced by `dwell(...)`; `rearm: 1000 ms`; and `, kind: "weighted"` deleted

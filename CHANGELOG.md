@@ -28,6 +28,10 @@
   The first table they produced is the reason they exist: the ground truth in
   `score_onset_trigger.py` finds 13.98 "spindles" a minute in EEG and 14.48 in
   spectrum-matched noise. `tools/variants/README.md` has every table.
+  The scorer takes recorder sessions as well (`BURST_SESSIONS`), resolved per
+  session the way the recorder resolved them and reported by position, never
+  by folder name — the tables here are untrained adults at rest, and sessions
+  are the measurement they cannot stand in for.
 
 ### Changed
 - **Engine pin v0.26.0 → v0.27.0** (CI and `pyproject.toml`). Load-bearing:
