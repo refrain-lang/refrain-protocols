@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 — a burst chime, scored against references that are not its own rule
+
 ### Added
 - **`smr_burst` — "SMR training - burst-marked feedback".** `smr_consolidated`
   plus a chime, on refrain v0.27.0's `band_envelope(kind: "weighted")` at
