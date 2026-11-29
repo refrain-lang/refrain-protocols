@@ -29,6 +29,7 @@ protocol "placement_smr_set" {
     family            = "placement_smr"
     status            = "draft"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["sleep_quality"]
     author            = "Peak Mind"
   }

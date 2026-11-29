@@ -60,3 +60,34 @@ def test_empty_goals_rejected():
     doc = {"description": "d", "status": "draft", "goals": []}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(doc, SCHEMA)
+
+
+def test_eyes_enum_rejects_other_values():
+    # `eyes` tells a host whether the client trains with eyes open or closed.
+    base = {"description": "d", "status": "draft", "goals": ["focus_attention"]}
+    for ok in ("open", "closed"):
+        jsonschema.validate({**base, "eyes": ok}, SCHEMA)  # must not raise
+    for bad in ("Open", "shut", "either", "", None):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({**base, "eyes": bad}, SCHEMA)
+
+
+def test_every_stable_eeg_protocol_declares_eyes():
+    # Every EEG protocol outside protocols/eeg/legacy/ (the ones a picker
+    # shows by default) must say whether it is trained eyes open or closed.
+    # Legacy files are frozen for already-assigned subjects and are exempt.
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    from build_catalog import read_meta
+
+    eeg = ROOT / "protocols" / "eeg"
+    files = sorted(p for p in eeg.glob("*.refrain"))
+    assert files, "no EEG protocols found"
+    missing = {}
+    for path in files:
+        meta = read_meta(path)
+        if meta.get("status") == "legacy":
+            continue
+        if meta.get("eyes") not in ("open", "closed"):
+            missing[path.name] = meta.get("eyes")
+    assert not missing, f"protocols without a valid `eyes`: {missing}"

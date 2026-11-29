@@ -39,6 +39,7 @@ protocol "smr_classic_baseline_staged_cz" {
     family            = "smr_cz"
     status            = "reviewed"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["focus_attention"]
     author            = "Peak Mind"
     citation          = "Sterman M.B. & Lubar J.F. (foundational corpus, 1970s-1990s)"

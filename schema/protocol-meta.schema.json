@@ -67,6 +67,10 @@
       "enum": ["eeg", "ecg", "hrv", "gsr", "emg", "temp", "resp"],
       "default": "eeg"
     },
+    "eyes": {
+      "description": "Whether the person trains with eyes open or closed. Hosts show it at session setup so the client knows before starting. Every non-legacy EEG protocol in this library declares it; a user file may omit it, and a host should then show nothing rather than guess.",
+      "enum": ["open", "closed"]
+    },
     "hardware": {
       "description": "Capability class the protocol targets. 'research_amp' = greyed out on a consumer device.",
       "enum": ["generic", "brainbit_flex", "research_amp"]

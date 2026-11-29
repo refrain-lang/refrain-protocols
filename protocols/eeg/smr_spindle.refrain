@@ -331,6 +331,7 @@ protocol "smr_spindle" {
     threshold_style   = "selectable"
     status            = "draft"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["focus_attention", "sleep_quality"]
     author            = "Peak Mind"
     citation          = "Wyrwicka W. & Sterman M.B. (1968), conditioning of sensorimotor spindles; the band, criterion and inhibits here are not from that work"

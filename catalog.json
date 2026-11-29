@@ -15,6 +15,7 @@
         "family": "placement_alpha_coherence",
         "status": "reviewed",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "flow_connectivity"
         ],
@@ -36,6 +37,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "closed",
         "goals": [
           "deep_meditative"
         ],
@@ -82,6 +84,7 @@
         "threshold_style": "adaptive",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "closed",
         "goals": [
           "deep_meditative"
         ],
@@ -135,6 +138,7 @@
         "threshold_style": "adaptive",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "closed",
         "goals": [
           "deep_meditative"
         ],
@@ -190,6 +194,7 @@
         "threshold_style": "adaptive",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "closed",
         "goals": [
           "deep_meditative"
         ],
@@ -243,6 +248,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "calm_stress",
           "deep_meditative"
@@ -278,6 +284,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "focus_attention"
         ],
@@ -316,6 +323,7 @@
         "threshold_style": "selectable",
         "status": "reviewed",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "alertness_performance"
         ],
@@ -351,6 +359,7 @@
         "site": "any",
         "threshold_style": "adaptive",
         "modality": "eeg",
+        "eyes": "open",
         "hardware": "generic",
         "requires_features": [
           "autocorr",
@@ -370,6 +379,7 @@
         "family": "faa_f3f4",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "evidence": "probable",
         "citation": "Rosenfeld; Baehr & Rosenfeld",
         "goals": [
@@ -398,6 +408,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "calm_stress"
         ],
@@ -1191,6 +1202,7 @@
         "family": "placement_smr",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "sleep_quality"
         ],
@@ -1210,6 +1222,7 @@
         "family": "placement_smr",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "sleep_quality"
         ],
@@ -1230,6 +1243,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "focus_attention",
           "sleep_quality"
@@ -1269,6 +1283,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "focus_attention",
           "sleep_quality"
@@ -1312,6 +1327,7 @@
         "family": "smr_cz",
         "status": "reviewed",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "focus_attention"
         ],
@@ -1334,6 +1350,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "focus_attention",
           "sleep_quality"
@@ -1376,6 +1393,7 @@
         "threshold_style": "selectable",
         "status": "draft",
         "modality": "eeg",
+        "eyes": "open",
         "goals": [
           "focus_attention",
           "sleep_quality"
