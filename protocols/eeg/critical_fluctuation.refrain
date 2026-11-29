@@ -53,6 +53,7 @@ protocol "critical_fluctuation" {
     site              = "any"
     threshold_style   = "adaptive"
     modality          = "eeg"
+    eyes              = "open"
     hardware          = "generic"
     requires_features = ["autocorr", "band_fanout"]
   }

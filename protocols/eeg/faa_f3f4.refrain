@@ -17,6 +17,7 @@ protocol "faa_f3f4" {
     family          = "faa_f3f4"
     status          = "draft"
     modality        = "eeg"
+    eyes            = "open"
     evidence        = "probable"
     citation        = "Rosenfeld; Baehr & Rosenfeld"
     goals           = ["mood_balance"]

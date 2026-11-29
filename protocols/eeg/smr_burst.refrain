@@ -124,6 +124,7 @@ protocol "smr_burst" {
     threshold_style   = "selectable"
     status            = "draft"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["focus_attention", "sleep_quality"]
     author            = "Peak Mind"
     citation          = "Sterman M.B., operant conditioning of the sensorimotor rhythm; burst bar as a multiple of the median envelope after Ossadtchi et al. 2017 (doi:10.1038/s41598-017-04012-0) and Belinskaia et al. 2020 (doi:10.1088/1741-2552/abc8d7), both on alpha. The band, the inhibit arrangement, the shoulder test and the chime are not from any of that work"

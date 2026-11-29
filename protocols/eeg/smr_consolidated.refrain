@@ -91,6 +91,7 @@ protocol "smr_consolidated" {
     threshold_style   = "selectable"
     status            = "draft"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["focus_attention", "sleep_quality"]
     author            = "Peak Mind"
     citation          = "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band, the inhibit arrangement and the continuous tone here are not from that work"

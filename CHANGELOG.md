@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+- **`eyes` meta tag (`open` | `closed`).** Says whether a protocol is trained
+  with eyes open or closed, so a host can tell the person before the session
+  starts. Every non-legacy EEG protocol now declares it: the four
+  `alpha_theta` family files are `closed`, the rest `open`. The tag has no
+  default — a user's file that omits it should show nothing, not a guess.
+  Metadata only; no protocol's IR moves.
+
 ## 0.6.0 — a burst chime, scored against references that are not its own rule
 
 ### Added

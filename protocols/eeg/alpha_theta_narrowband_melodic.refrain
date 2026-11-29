@@ -19,6 +19,7 @@ protocol "alpha_theta_narrowband_melodic" {
     threshold_style = "adaptive"
     status          = "draft"
     modality        = "eeg"
+    eyes            = "closed"
     goals           = ["deep_meditative"]
     author          = "Peak Mind"
     citation        = "Brain-Trainer Designs Manual, ALP1C Alpha Theta, pp. 12-13 (2020); Peniston & Kulkosky 1989, 1991"

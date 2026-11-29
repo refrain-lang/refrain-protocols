@@ -45,6 +45,7 @@ protocol "alpha_up" {
     threshold_style   = "selectable"
     status            = "draft"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["calm_stress", "deep_meditative"]
     author            = "Peak Mind"
     citation          = "Hardt & Kamiya 1978"

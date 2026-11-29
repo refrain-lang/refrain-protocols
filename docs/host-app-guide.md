@@ -39,5 +39,6 @@ The distributed library ships **no** `indication`, `population`, `safety_monitor
 ## 6. Extensibility & performance
 - Unknown `goals`/`bands`/`modality` → an **"Other"** bucket, never dropped. Closing the schema enum did not make the picker strict: a user's own goal string must still list.
 - **Apply the schema's defaults when you read.** `modality` defaults to `eeg`, and only the bundled reference set declares it explicitly — a user's own EEG protocol will omit the line. If you filter with `meta['modality'] == 'eeg'` against a raw parse you will drop every user file. Fill the default in at read time (`read_meta` in this repo does); JSON Schema declares defaults but never applies them.
+- **Show `eyes` before the session starts.** `open` or `closed` tells the client how to sit for the whole run. It has no default: if a user's file omits it, show nothing rather than guess.
 - Validate user files against `schema/protocol-meta.schema.json`; **warn** on unknown tags but still list them.
 - Cache the index; virtualize long lists; lazy-`resolve()` on selection.

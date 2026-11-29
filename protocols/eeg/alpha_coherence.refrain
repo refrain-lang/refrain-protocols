@@ -33,6 +33,7 @@ protocol "alpha_coherence" {
     family            = "placement_alpha_coherence"
     status            = "reviewed"
     modality          = "eeg"
+    eyes              = "open"
     goals             = ["flow_connectivity"]
     author            = "Peak Mind"
     citation          = "Hammond D.C. (2007). What is neurofeedback? Journal of Neurotherapy, 10(4), 25-36."
