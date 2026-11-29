@@ -10,7 +10,7 @@
 protocol "alpha_theta_narrowband_melodic" {
 
   meta {
-    version         = "1.0.0"
+    version         = "1.1.0"
     evidence        = "exploratory"
     description     = "Narrow-band alpha/theta feedback with gently changing melodic sound and slow/fast guards"
     title           = "Alpha/theta crossover — narrow-band melodic feedback"
@@ -46,6 +46,7 @@ protocol "alpha_theta_narrowband_melodic" {
     feedback_sustained_asset = "03-sustained-harmony.wav"
     advanced_controls = [
       "site",
+      "block_len",
       "theta_lo_hz", "theta_hi_hz",
       "alpha_lo_hz", "alpha_hi_hz",
       "slow_guard", "slow_inhibit_rate",
@@ -186,6 +187,13 @@ protocol "alpha_theta_narrowband_melodic" {
   }
 
   controls {
+    // Session length, fixed when the protocol is compiled (not live).
+    // The default reproduces the hand-written 15 min blocks. The block
+    // COUNT stays fixed at 2: autopilot.phases below names deep1 and
+    // deep2, and refrain has no way to name "every repeated block", so a
+    // count of 1 would not compile and a count of 3 would leave deep3
+    // without advice.
+    block_len = duration { default = 15 min; range = (10 min, 20 min); label = "Block length" }
     theta_reference_uv = voltage {
       default = 10 uV
       range = (0.1 uV, 500 uV)
@@ -290,9 +298,11 @@ protocol "alpha_theta_narrowband_melodic" {
   session {
     phases = [
       phase { name = "settle";   duration = 2 min;  output_muted = true },
-      phase { name = "deep1";    duration = 15 min; mode = timed_with_floor },
-      phase { name = "rest1";    duration = 2 min;  output_muted = true },
-      phase { name = "deep2";    duration = 15 min; mode = timed_with_floor },
+      repeat {
+        count = 2
+        phase = phase { name = "deep"; duration = block_len; mode = timed_with_floor }
+        rest  = phase { name = "rest"; duration = 2 min;     output_muted = true }
+      },
       phase { name = "cooldown"; duration = 2 min;  output_muted = true },
     ]
   }

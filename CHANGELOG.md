@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Changed
+- **Session length is a setting on seven protocols.** `smr_spindle`,
+  `smr_consolidated`, `smr_burst` and the four `alpha_theta` files now write
+  their blocks with `repeat { }` and declare `block_len` (and, on five of
+  them, `block_count`). A host sets them at compile time; neither is live.
+  At default settings each session's phase list compiles identical to before,
+  every field of every phase. The rest of the compiled protocol is unchanged
+  too, apart from the two new controls. SMR files: 4 × 5 min, length 2–10
+  min, count 1–8. alpha/theta files: 2 × 15 min with the 2 min rest kept,
+  length 10–20 min, count 1–8. `alpha_theta` and
+  `alpha_theta_narrowband_melodic` keep a fixed count of 2, because their
+  autopilot names `deep1` and `deep2`. The new controls are listed in
+  `advanced_controls`, so the up-front controls a host shows are unchanged.
+  Minor version bump on each file.
+- The other six staged protocols (`smr`, `alpha_up`, `beta_attention`,
+  `beta_focus_staged_fz`, `high_beta_down`, `smr_classic_baseline_staged_cz`)
+  are not converted. The visual editor cannot yet open a protocol with a
+  `duration` control or `repeat`, and these six open in it today.
+- **Engine pin v0.27.0 → v0.28.0** (CI and `pyproject.toml`). Load-bearing:
+  `repeat { }` and a control-bound phase `duration` are new in 0.28.
+
 ### Added
 - **`eyes` meta tag (`open` | `closed`).** Says whether a protocol is trained
   with eyes open or closed, so a host can tell the person before the session

@@ -38,8 +38,14 @@ classifiers = [
 # resolver refuses as an unknown argument. No IR-JSON change comes with it (the
 # kind only selects the taps Python bakes), so a v0.26 CORE runs the resolved
 # protocol unchanged; it is the resolver that has to be 0.27.
+#
+# v0.28.0 is load-bearing too: seven protocols write their blocks with
+# `repeat { }` and give a phase `duration` a control's name, both of which an
+# older resolver refuses. The expansion happens in the resolver and IR-JSON's
+# `session.phases` stays a flat literal list, so an older CORE runs the
+# resolved protocol unchanged; again it is the resolver that has to be 0.28.
 dependencies = [
-  "refrain >= 0.27.0",
+  "refrain >= 0.28.0",
 ]
 
 [project.optional-dependencies]

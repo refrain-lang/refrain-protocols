@@ -7,7 +7,7 @@
 protocol "alpha_theta_narrowband_theta_rise" {
 
   meta {
-    version         = "1.0.0"
+    version         = "1.1.0"
     evidence        = "exploratory"
     description     = "Narrow-band theta-rise continuous feedback, with a separate literal theta-over-alpha crossover and slow/fast guards"
     title           = "Theta rise — narrow-band continuous feedback"
@@ -41,6 +41,7 @@ protocol "alpha_theta_narrowband_theta_rise" {
     feedback_sustained_asset = "03-sustained-deep-full.wav"
     advanced_controls = [
       "site",
+      "block_len", "block_count",
       "theta_lo_hz", "theta_hi_hz",
       "alpha_lo_hz", "alpha_hi_hz",
       "slow_guard", "slow_inhibit_rate",
@@ -177,6 +178,10 @@ protocol "alpha_theta_narrowband_theta_rise" {
   }
 
   controls {
+    // Session length, fixed when the protocol is compiled (not live).
+    // Defaults reproduce the hand-written 2 x 15 min with a 2 min rest.
+    block_len   = duration { default = 15 min; range = (10 min, 20 min); label = "Block length" }
+    block_count = number   { default = 2;      range = (1, 8);           label = "Blocks" }
     theta_rise_pct = percent {
       default = 10
       range = (5, 75)
@@ -257,9 +262,11 @@ protocol "alpha_theta_narrowband_theta_rise" {
   session {
     phases = [
       phase { name = "settle";   duration = 2 min;  output_muted = true },
-      phase { name = "deep1";    duration = 15 min; mode = timed_with_floor },
-      phase { name = "rest1";    duration = 2 min;  output_muted = true },
-      phase { name = "deep2";    duration = 15 min; mode = timed_with_floor },
+      repeat {
+        count = block_count
+        phase = phase { name = "deep"; duration = block_len; mode = timed_with_floor }
+        rest  = phase { name = "rest"; duration = 2 min;     output_muted = true }
+      },
       phase { name = "cooldown"; duration = 2 min;  output_muted = true },
     ]
   }
