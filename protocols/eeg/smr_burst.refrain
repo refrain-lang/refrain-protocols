@@ -115,7 +115,7 @@
 protocol "smr_burst" {
 
   meta {
-    version           = "1.0.0"
+    version           = "1.1.0"
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one 160 ms weighted envelope: a continuous tone, plus a chime on bursts that clear a median-relative bar and dominate the 8-12 Hz shoulder"
     title             = "SMR training - burst-marked feedback"
@@ -131,6 +131,7 @@ protocol "smr_burst" {
     control_ref       = "library/operant/smr_sham@1.0"
     advanced_controls = [
       "site",
+      "block_len", "block_count",
       "smr_lo_hz", "smr_hi_hz",
       "theta_lo_hz", "theta_hi_hz",
       "low_lo_hz", "low_hi_hz",
@@ -376,6 +377,10 @@ protocol "smr_burst" {
   }
 
   controls {
+    // Session length, fixed when the protocol is compiled (not live).
+    // Defaults reproduce the hand-written 4 x 5 min with 2 min rests.
+    block_len   = duration { default = 5 min; range = (2 min, 10 min); label = "Block length" }
+    block_count = number   { default = 4;     range = (1, 8);           label = "Blocks" }
     // --- Basic: the only two controls NOT listed in advanced_controls ---
     threshold_style = mode {
       choices = ["adaptive", "baseline"]
@@ -547,13 +552,11 @@ protocol "smr_burst" {
   session {
     phases = [
       phase { name = "warmup";   duration = 120 s; output_muted = true },
-      phase { name = "block1";   duration = 5 min; mode = timed_with_floor },
-      phase { name = "rest1";    duration = 2 min; output_muted = true },
-      phase { name = "block2";   duration = 5 min; mode = timed_with_floor },
-      phase { name = "rest2";    duration = 2 min; output_muted = true },
-      phase { name = "block3";   duration = 5 min; mode = timed_with_floor },
-      phase { name = "rest3";    duration = 2 min; output_muted = true },
-      phase { name = "block4";   duration = 5 min; mode = timed_with_floor },
+      repeat {
+        count = block_count
+        phase = phase { name = "block"; duration = block_len; mode = timed_with_floor }
+        rest  = phase { name = "rest";  duration = 2 min;     output_muted = true }
+      },
       phase { name = "cooldown"; duration = 30 s;  output_muted = true },
     ]
   }

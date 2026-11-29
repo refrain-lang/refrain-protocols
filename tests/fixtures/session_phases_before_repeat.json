@@ -1,0 +1,359 @@
+{
+  "alpha_theta": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "settle",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  },
+  "alpha_theta_narrowband": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "settle",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  },
+  "alpha_theta_narrowband_melodic": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "settle",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  },
+  "alpha_theta_narrowband_theta_rise": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "settle",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 900000.0,
+        "mode": "timed_with_floor",
+        "name": "deep2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  },
+  "smr_burst": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "warmup",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest2",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block3",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest3",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block4",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 30000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  },
+  "smr_consolidated": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "warmup",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest2",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block3",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest3",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block4",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 30000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  },
+  "smr_spindle": {
+    "phases": [
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "warmup",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block1",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest1",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block2",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest2",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block3",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 120000.0,
+        "mode": "timed",
+        "name": "rest3",
+        "output_muted": true
+      },
+      {
+        "block": null,
+        "duration_ms": 300000.0,
+        "mode": "timed_with_floor",
+        "name": "block4",
+        "output_muted": false
+      },
+      {
+        "block": null,
+        "duration_ms": 30000.0,
+        "mode": "timed",
+        "name": "cooldown",
+        "output_muted": true
+      }
+    ]
+  }
+}
