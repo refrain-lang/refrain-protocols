@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.7.0 — session length as a setting, and eyes open or closed
+
+### Added
+- **`eyes` meta tag (`open` | `closed`).** Says whether a protocol is trained
+  with eyes open or closed, so a host can tell the person before the session
+  starts. Every non-legacy EEG protocol now declares it: the four
+  `alpha_theta` family files are `closed`, the rest `open`. The tag has no
+  default — a user's file that omits it should show nothing, not a guess.
+  Metadata only; no protocol's IR moves.
+
 ### Changed
 - **Session length is a setting on seven protocols.** `smr_spindle`,
   `smr_consolidated`, `smr_burst` and the four `alpha_theta` files now write
@@ -22,14 +32,6 @@
   `duration` control or `repeat`, and these six open in it today.
 - **Engine pin v0.27.0 → v0.28.0** (CI and `pyproject.toml`). Load-bearing:
   `repeat { }` and a control-bound phase `duration` are new in 0.28.
-
-### Added
-- **`eyes` meta tag (`open` | `closed`).** Says whether a protocol is trained
-  with eyes open or closed, so a host can tell the person before the session
-  starts. Every non-legacy EEG protocol now declares it: the four
-  `alpha_theta` family files are `closed`, the rest `open`. The tag has no
-  default — a user's file that omits it should show nothing, not a guess.
-  Metadata only; no protocol's IR moves.
 
 ## 0.6.0 — a burst chime, scored against references that are not its own rule
 
