@@ -1472,6 +1472,8 @@
           "hbeta_inhibit_rate",
           "artifact_guard",
           "artifact_strictness",
+          "eye_guard",
+          "eye_guard_uv",
           "smr_threshold_uv",
           "theta_threshold_uv",
           "hbeta_threshold_uv"

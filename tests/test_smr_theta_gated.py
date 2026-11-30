@@ -88,8 +88,17 @@ def _signal(segments, seed: int = 0) -> np.ndarray:
     return np.concatenate(parts)
 
 
-def _run(ir, x: np.ndarray, backend: str, *, skip_warmup: bool = False, controls=None) -> dict:
-    """Push `x` on Cz in 100 ms chunks; return each recorded stream, concatenated."""
+def _run(
+    ir, x: np.ndarray, backend: str, *, skip_warmup: bool = False, controls=None, fine=None,
+) -> dict:
+    """Push `x` on Cz; return each recorded stream, concatenated, one value per sample.
+
+    Chunks are 100 ms, as the recorder pushes, except inside `fine` (start_s,
+    end_s), where they are one sample: inhibit taps are reported once per
+    chunk, so that is where an inhibit is read sample by sample. Outside it an
+    inhibit tap is the chunk's last value repeated. `_state` is the evaluator
+    state each sample was processed in.
+    """
     ev = Evaluator.live(
         ir, sample_rate_hz=float(FS), channel_names=CHANS,
         backend=backend, record_streams=True,
@@ -99,15 +108,22 @@ def _run(ir, x: np.ndarray, backend: str, *, skip_warmup: bool = False, controls
     ev.start(skip_warmup=skip_warmup)
     X = np.zeros((len(x), len(CHANS)))
     X[:, SITE] = x
+    a, b = (int(fine[0] * FS), int(fine[1] * FS)) if fine else (-1, -1)
     out: dict[str, list] = {}
-    states = []
-    for k in range(0, len(x) - CHUNK + 1, CHUNK):
-        states.append(ev.state)  # the state this chunk is processed in
-        ev.step_chunk(X[k: k + CHUNK])
+    states: list[str] = []
+    k = 0
+    while k + CHUNK <= len(x) or (a <= k < b):
+        step = 1 if a <= k < b else CHUNK
+        states += [ev.state] * step
+        ev.step_chunk(X[k: k + step])
         for key, v in ev.last_streams().items():
             out.setdefault(key, []).append(np.asarray(v, dtype=float))
+        for key, v in ev.last_taps().items():
+            if key.startswith("inhibit/"):
+                out.setdefault(key, []).append(np.full(step, float(bool(v))))
+        k += step
     streams = {k: np.concatenate(v) for k, v in out.items()}
-    streams["_state_per_chunk"] = states
+    streams["_state"] = states
     return streams
 
 
@@ -155,7 +171,10 @@ def test_declared_latencies_meet_floors():
     # above its band's 1000 / bandwidth ms floor at the declared default edges.
     ir = ir_to_json_obj(_ir(Q21))
     want = {"smr_envelope": 320.0, "theta_envelope": 340.0, "high_beta_envelope": 320.0}
-    assert sorted(ir["derives"]) == sorted(want)
+    envelopes = {
+        n for n, d in ir["derives"].items() if _chain(d["expression"])[0] == ["band_envelope"]
+    }
+    assert envelopes == set(want)
     for derive, ms in want.items():
         names, call = _chain(ir["derives"][derive]["expression"])
         assert names == ["band_envelope"], f"{derive} is {names}"
@@ -184,10 +203,10 @@ SEG_S = 5.0
 SEG_START = WARMUP_S + 60
 
 
-def _adaptive(segment, backend):
-    ir = _ir(threshold_style="adaptive", artifact_guard="off")
-    streams = _run(ir, _signal([SETTLE, (SEG_S, *segment)]), backend)
-    assert streams["_state_per_chunk"][-1] == "run"
+def _adaptive(segment, backend, fine=None, **bindings):
+    ir = _ir(threshold_style="adaptive", artifact_guard="off", **bindings)
+    streams = _run(ir, _signal([SETTLE, (SEG_S, *segment)]), backend, fine=fine)
+    assert streams["_state"][-1] == "run"
     return streams
 
 
@@ -199,8 +218,20 @@ def test_reward_holds_when_smr_high_theta_low(backend):
     s = _window(_adaptive((8.0, 1.0, 0.5), backend), SEG_START + 1.0, SEG_START + SEG_S)
     holds = s["reward.event.holds"] > 0.5
     assert holds.mean() >= 0.80, holds.mean()
-    gain = s["output/audio_gain"]
-    assert (gain[holds] > 0).all(), "the tone is silent while the reward holds"
+    # The tone is the SMR sigmoid while the reward holds - it follows the SMR
+    # level sample for sample, not a fixed "on" value - and SMR this far above
+    # threshold puts it well into the upper half.
+    gain = s["output/audio_gain"][holds]
+    ratio = s["smr_envelope"][holds] / s["smr_t"][holds]
+    np.testing.assert_allclose(gain, 1.0 / (1.0 + np.exp(-3.0 * (ratio - 1.0))), atol=1e-9)
+    assert np.ptp(gain) > 0, "the tone is constant: it does not track SMR"
+    assert gain.min() > 0.5, gain.min()
+
+
+def test_each_reward_rings_the_chime():
+    # `audio_chime = reward.event`: one chime per reward, as in smr.refrain.
+    chime = ir_to_json_obj(_ir(Q21))["output"]["audio_chime"]
+    assert (chime["node"], chime["field_path"]) == ("reward_field", "event")
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -208,7 +239,13 @@ def test_theta_above_threshold_blocks_reward_and_silences_tone(backend):
     # Same SMR as the rewarded segment; theta stepped far above its threshold.
     # Theta is a term of the reward, so the reward never holds - and the tone
     # is gated on the hold, so the trainee hears nothing either.
-    streams = _adaptive((8.0, 15.0, 0.5), backend)
+    _assert_theta_blocks(_adaptive(THETA_SEGMENT, backend))
+
+
+THETA_SEGMENT = (8.0, 15.0, 0.5)
+
+
+def _assert_theta_blocks(streams):
     s = _window(streams, SEG_START + 0.34, SEG_START + SEG_S)  # one theta latency
     assert (s["theta_envelope"] > s["theta_t"]).mean() >= 0.95, "theta did not clear its threshold"
     assert (s["smr_envelope"] > s["smr_t"]).mean() >= 0.80, "SMR was not rewarded-level"
@@ -290,10 +327,8 @@ def test_baseline_thresholds_come_from_the_warmup(backend):
     # minute of run - long enough that a rolling threshold would have moved.
     x = _signal([(WARMUP_S + 60, 5.0, 3.0, 1.5)], seed=3)
     s = _run(ir, x, backend)
-    states = s["_state_per_chunk"]
-    first_run = states.index("run")
-    assert first_run * CHUNK == WARMUP_S * FS, "warm-up did not end where declared"
-    run_at = first_run * CHUNK
+    run_at = s["_state"].index("run")
+    assert run_at == WARMUP_S * FS, "warm-up did not end where declared"
     seed_from = run_at - SEED_WINDOW_S * FS
 
     for tap, derive, control in (
@@ -308,3 +343,93 @@ def test_baseline_thresholds_come_from_the_warmup(backend):
         held = s[tap][run_at:]
         assert len(held) == 60 * FS
         assert held.max() - held.min() < 1e-9, f"{tap} moved during the run phase"
+
+
+# --------------------------------------------------------------------------
+# the eye-movement guard
+# --------------------------------------------------------------------------
+# A blink is a large slow transient with real 4-7 Hz content: the 100 uV,
+# 0.3 s sin^2 bump below drives the theta envelope far over its threshold for
+# about half a second. Theta is a term of the reward, so without the guard
+# every blink is scored as a theta failure. The guard marks those samples
+# unobservable (`kind = "artifact"`): the reward's streak freezes - credit is
+# neither earned nor lost - and the tone carries on.
+#
+# Baseline style (the default) seeded from a middling warm-up, then a run
+# phase that holds the reward (strong SMR, weak theta and high-beta) with one
+# blink 10 s in. EMG guard off for the reason given above the gate tests.
+BLINK_AT = WARMUP_S + 10.0
+BLINK_WINDOW = (BLINK_AT - 0.5, BLINK_AT + 2.5)  # read sample by sample
+
+
+def _blink_signal(blink_uv: float) -> np.ndarray:
+    x = _signal([(WARMUP_S, 3.0, 3.0, 1.5), (20.0, 8.0, 1.0, 0.5)])
+    if blink_uv:
+        n = int(0.3 * FS)
+        at = int(BLINK_AT * FS)
+        x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
+    return x
+
+
+def _blink_run(blink_uv: float, backend: str, eye_guard: str = "on") -> dict:
+    ir = _ir(eye_guard=eye_guard, artifact_guard="off")
+    s = _run(ir, _blink_signal(blink_uv), backend, fine=BLINK_WINDOW)
+    assert s["_state"][int(BLINK_AT * FS)] == "run"
+    return s
+
+
+def _after_onset(s: dict, seconds: float) -> dict:
+    return _window(s, BLINK_AT, BLINK_AT + seconds)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_fires_on_a_blink_and_not_on_clean_signal(backend):
+    blink = _after_onset(_blink_run(100.0, backend), 0.3)
+    assert blink["inhibit/eye"].any(), "the guard missed a 100 uV blink"
+    # 20 s of stationary clean signal (the end of the warm-up, where a rolling
+    # percentile would be fully trained and fire on its top few percent),
+    # then the 20 s of clean run.
+    clean = _window(_blink_run(0.0, backend), WARMUP_S - 20.0, WARMUP_S + 20.0)
+    assert not clean["inhibit/eye"].any(), "the guard fired on clean signal"
+    # The limit sits above a 30 uV slow bump: small movements are not blinks.
+    small = _after_onset(_blink_run(30.0, backend), 2.0)
+    assert not small["inhibit/eye"].any(), "a 30 uV bump tripped the guard"
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_blink_does_not_cost_the_reward_with_guard_on(backend):
+    on = _after_onset(_blink_run(100.0, backend, "on"), 2.0)
+    off = _after_onset(_blink_run(100.0, backend, "off"), 2.0)
+    lost_on = (on["reward.event.holds"] < 0.5).sum() / FS
+    lost_off = (off["reward.event.holds"] < 0.5).sum() / FS
+    assert lost_off >= 0.4, f"without the guard a blink cost only {lost_off:.2f} s - tests nothing"
+    assert lost_on <= 0.4 * lost_off, (lost_on, lost_off)
+    # Freezing credit must not take the sound away: the tone plays on through it.
+    assert (on["output/audio_gain"] > 0).all(), "the eye guard silenced the tone"
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_covers_the_theta_tail(backend):
+    s = _after_onset(_blink_run(100.0, backend), 2.0)
+    theta_high = s["theta_envelope"] > s["theta_t"]
+    assert theta_high.sum() >= 0.3 * FS, "the blink never pushed theta over threshold"
+    covered = s["inhibit/eye"][theta_high] > 0.5
+    assert covered.mean() >= 0.90, covered.mean()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_sustained_theta_still_blocks_reward_with_guard_on(backend):
+    # Real theta, even at 15 uV, is not an eye event: theta stays a true
+    # inhibit with the guard on, and the guard never steps in.
+    streams = _adaptive(
+        THETA_SEGMENT, backend, fine=(SEG_START, SEG_START + SEG_S), eye_guard="on",
+    )
+    _assert_theta_blocks(streams)
+    seg = _window(streams, SEG_START, SEG_START + SEG_S)
+    assert not seg["inhibit/eye"].any(), "sustained theta tripped the eye guard"
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_off_never_fires(backend):
+    s = _window(_blink_run(100.0, backend, "off"), *BLINK_WINDOW)
+    assert not s["inhibit/eye"].any()

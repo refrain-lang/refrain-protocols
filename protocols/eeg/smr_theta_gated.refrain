@@ -57,6 +57,46 @@
 //   before it reaches this file (coherence-recorder PR 297).
 //   `requires.coupling = "ac"` declares the need; it does not enforce it.
 //
+// EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
+//   `eye_guard` and `eye_guard_uv`; one self-contained block, written to be
+//   lifted into other protocols). A blink is a 50-200 uV slow transient with
+//   real 4-7 Hz content: a 100 uV, 0.3 s blink-shaped bump drives the theta
+//   envelope to about 17 uV against a typical 4 uV, so with theta in the
+//   reward every blink would be scored as a theta failure. The guard marks
+//   those samples UNOBSERVABLE (`kind = "artifact"`) with `action = flag()`:
+//   the reward's dwell freezes its streak, so `reward.event.holds` keeps the
+//   value it had - credit is neither earned nor lost - and the tone, which is
+//   gated on `holds`, plays on. Nothing is muted.
+//   Values a template will need (all measured on authored signals, both
+//   backends, Cz, 250 Hz):
+//     - metric: `bandpass(0.5-4 Hz, order 2) -> rectify -> smooth(tau 300 ms)`,
+//       in uV. Delta-band, so it reads the blink and not theta itself:
+//       sustained 15 uV theta reads 4.2 uV, clean signal under 1 uV.
+//       Rectify-and-smooth rather than `band_envelope`: the guard has to rise
+//       before the theta envelope does and fall after it, and a declared-
+//       latency envelope's symmetric response cannot do both at a limit that
+//       also ignores small bumps. Not `bandpower`: an inhibit metric of it is
+//       in uV2, which no control kind can carry, and the Rust core refuses it
+//       as a derive stage.
+//     - limit: `eye_guard_uv` default 12 uV, a FIXED value, not a percentile
+//       (a percentile flags the top few percent of moments in someone who
+//       never blinks). Chosen between the two cases it must separate: a
+//       30 uV, 0.3 s bump peaks at 8.8 uV (must not fire), and a 100 uV blink
+//       stays at or above 16.3 uV for as long as it holds theta over
+//       threshold (must fire throughout) - about 1.36x margin either side.
+//     - hold: after a 100 uV / 0.3 s blink the guard is on from 184 ms to
+//       944 ms after onset (about 0.76 s), covering the 208-780 ms the theta
+//       envelope sits over threshold. With it the blink costs the reward
+//       0 s; without it, 0.82 s.
+//     - the limit is FOR Cz. Frontal sites see blinks several times larger,
+//       and a 12 uV limit would fire there constantly; raise it per site.
+//     - firing rate on real recordings: not yet measured.
+//   What it does not catch: slow drifts below 0.5 Hz (filtered out) and eye
+//   movements or blinks under the limit. What it cannot tell apart: a blink
+//   from genuine large slow (delta) activity above the limit - both freeze
+//   credit. `eye_guard = "off"` pins the limit at 1,000,000,000 uV, which the
+//   metric cannot reach.
+//
 // MEASURED ON THE REPLAY CORPUS - PLACEHOLDER, filled in by the measurement
 //   task (n=?, Rust backend, default controls). Not yet measured; do not cite.
 //
@@ -113,6 +153,7 @@ protocol "smr_theta_gated" {
       "smr_latency", "reward_dwell",
       "theta_inhibit_rate", "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
+      "eye_guard", "eye_guard_uv",
       "smr_threshold_uv", "theta_threshold_uv", "hbeta_threshold_uv",
     ]
   }
@@ -197,6 +238,33 @@ protocol "smr_theta_gated" {
       window: 2 min
     )
     action    = mute(release: 200 ms)
+  }
+
+  // --- Eye-movement guard (self-contained: this derive, this inhibit and the
+  // `eye_guard` / `eye_guard_uv` controls; see the header) ---
+  // Slow-wave amplitude in uV: band-limit to 0.5-4 Hz, rectify, then a 300 ms
+  // exponential average - fast to rise on a blink, slow enough to outlast the
+  // tail the blink leaves in the theta envelope.
+  derive "eye_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (0.5 Hz, 4 Hz), order: 2),
+      rectify(),
+      smooth(tau: 300 ms),
+    ]
+  }
+
+  // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
+  // and `flag()` leaves the tone alone. A fixed limit, folded on/off inside the
+  // `value` argument the way `artifact_guard` folds its `target_pct`. The
+  // `linear(..., slope: 1)` identity is how an inhibit reads an existing
+  // derive on both backends (`smr_consolidated.refrain` says why it is not
+  // `passthrough`).
+  inhibit "eye" {
+    metric    = linear("eye_level", midpoint: 0 uV, slope: 1)
+    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+    action    = flag()
+    kind      = "artifact"
   }
 
   reward {
@@ -340,6 +408,20 @@ protocol "smr_theta_gated" {
       default      = 95
       range        = (50, 99)
       label        = "Artifact guard strictness"
+      live_tunable = true
+    }
+
+    // --- Advanced: eye-movement guard (see the header) ---
+    eye_guard = mode {
+      choices = ["on", "off"]
+      default = "on"
+      label   = "Eye-movement guard"
+    }
+    // For Cz. Frontal sites need a larger limit.
+    eye_guard_uv = voltage {
+      default      = 12 uV
+      range        = (5 uV, 200 uV)
+      label        = "Eye-movement limit"
       live_tunable = true
     }
 
