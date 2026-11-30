@@ -101,3 +101,28 @@ On amplifiers that deliver a DC offset (BrainBit Flex measured at about
 -120,000 uV), `band_envelope` leaks DC into the theta envelope. The host must
 AC-couple the engine input (coherence-recorder PR 297). Without that, the
 theta inhibit reads the offset.
+
+## Intended next step (agreed 2026-11-30, NOT part of this build)
+
+If this protocol works out in live sessions, generalise it into a neutral
+"train one band up, inhibit others down" template, and make the eye-movement
+guard available to other protocols.
+
+- Neutral control names and labels (not `smr_*`), so a retuned copy does not
+  mislabel what it trains.
+- Every `band_envelope` latency tied to its band's width with a resolve-time
+  check (floor = `1000 / bandwidth` ms); today only the reward band's latency
+  is a control and the inhibit latencies are literals.
+- The template documents, as comments in the file, the appropriate values per
+  use: band edges, latencies/filter settings per band, and guard size limits
+  per site (a limit that suits Cz fires constantly at frontal sites, where
+  blinks are several times larger).
+- Roll the eye guard out to existing protocols that read theta or slower
+  bands, or sit at frontal sites: same block in each file with a consistency
+  test first; a shared parent via `extends` later, once the recorder composes
+  protocols at load (it currently calls `parse` + `resolve` only) and the
+  editor is checked.
+
+So that this build does not block it: keep the eye guard and the gate as
+self-contained blocks, and record in the header the measured values (limit,
+hold, firing rate) the template's comments will need.
