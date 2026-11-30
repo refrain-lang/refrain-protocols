@@ -36,6 +36,7 @@ Today the library offers one or the other, not both:
 - Changing or retiring `smr.refrain` (people assigned it keep what they were
   assigned).
 - An 8-12 Hz guard (not part of the published recipe).
+- Catching slow eye drifts or small head movements below the eye-guard limit.
 - Any recorder change. The recorder picks this up when its
   `refrain-protocols` pin moves to a release that contains it.
 
@@ -74,6 +75,18 @@ A was chosen to stay with the arrangement the positive trials used.
 - EMG guard (50-100 Hz, mute, 200 ms release) with the `artifact_guard` /
   `artifact_strictness` controls, as in `smr.refrain`.
 - Site placement control, default Cz; `amp.reference`.
+
+- **Eye-movement guard (added 2026-11-30, approved).** A blink is a 50-200 uV
+  transient with real 4-7 Hz content: a 100 uV, 0.3 s blink-shaped bump drives
+  the engine's theta envelope to 16.8 uV against a typical 4 uV, so with theta
+  gating the reward every blink would be scored as theta. A separate guard
+  detects large-amplitude events on the raw input and marks those samples
+  UNOBSERVABLE (`kind = "artifact"`, the mechanism `smr_consolidated` uses for
+  its theta flag): reward credit freezes, it is not lost, and the moment is
+  not scored as a theta failure. Its threshold is a FIXED size limit, not a
+  percentile (a percentile would flag the top few percent of moments in
+  someone who never blinks). It must cover the tail the blink leaves in the
+  theta envelope (about half a second). Theta itself stays a true inhibit.
 
 ## Left to the builder
 

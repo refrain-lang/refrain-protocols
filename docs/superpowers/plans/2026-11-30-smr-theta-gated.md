@@ -27,6 +27,7 @@
 3. High-beta burst while SMR is above and theta below: reward must drop. (Task 1 test.)
 4. A practitioner narrowing the SMR band below 4 Hz wide makes `smr_latency` sub-floor; the header must carry the same hazard note `smr_spindle` does. (Task 1, header.)
 5. Reward too sparse at the defaults (the 13.1% failure of `smr.refrain`). (Task 2 measurement.)
+6. A blink (100 uV, 0.3 s) while the reward holds: it must not be scored as a theta failure, and real sustained theta must still block. (Task 1B tests.)
 
 ---
 
@@ -80,6 +81,36 @@
 
 - [ ] **Step 8: Commit** `feat(smr_theta_gated): classic SMR/theta/high-beta gate on declared-latency envelopes`.
 
+### Task 1B: Eye-movement guard
+
+Runs after Task 1 and before Task 2 (Task 2 measures the protocol with the guard in it).
+
+**Files:**
+- Modify: `protocols/eeg/smr_theta_gated.refrain`
+- Modify: `tests/test_smr_theta_gated.py`
+- Modify: `catalog.json` (regenerate) if Task 1 committed one
+
+**Interfaces:**
+- Consumes: Task 1's protocol, taps and test helpers.
+- Produces: `inhibit "eye"` (tap `inhibit/eye`); controls `eye_guard` (mode, choices `["on", "off"]`, default `"on"`) and `eye_guard_uv` (the size limit), both in `advanced_controls`.
+
+- [ ] **Step 1: Establish what the engine offers, on both backends, before writing anything.** Read how `smr_consolidated`'s `inhibit "theta"` (`action = flag()`, `kind = "artifact"`) freezes the dwell, and what `freeze` and `mute(release:)` do (refrain `primitive_impls.py`, `eval_.py`, SPEC 4.6). Find a metric primitive usable in an inhibit on BOTH backends that responds to a large slow transient on the raw input (e.g. `bandpower(input: "raw", band: ..., window: ...)`), and confirm an inhibit accepts `absolute(value: ...)` as its threshold. Write down, in the report, what happens to `reward/event.holds` and `output/audio_gain` while an artifact-kind inhibit is active.
+
+- [ ] **Step 2: Write the failing tests** (both backends; the blink is a 100 uV, 0.3 s `sin^2` bump added to a signal that otherwise holds the reward: strong 14 Hz, weak 5.5 Hz):
+  - `test_eye_guard_fires_on_a_blink_and_not_on_clean_signal`: `inhibit/eye` is True at some point within 0.3 s of the bump's onset and False throughout 20 s of the clean signal.
+  - `test_blink_does_not_cost_the_reward_with_guard_on`: time with `reward/event.holds` False in the 2 s after the bump's onset is at most 40% of the same figure with `eye_guard = "off"`, and the guard-off figure is at least 0.4 s (so the comparison is not vacuous).
+  - `test_eye_guard_covers_the_theta_tail`: while `derive/theta_envelope` is above `threshold/theta_t` because of the bump, `inhibit/eye` is True for at least 90% of those samples.
+  - `test_sustained_theta_still_blocks_reward_with_guard_on`: the Task 1 theta test passes unchanged with `eye_guard = "on"` and `inhibit/eye` stays False during it (real theta at a few uV is not an eye event).
+  - `test_eye_guard_off_never_fires`: with `eye_guard = "off"`, `inhibit/eye` is False through the bump.
+
+- [ ] **Step 3: Run them; confirm they fail** (no `inhibit/eye` tap).
+
+- [ ] **Step 4: Add the guard.** `inhibit "eye"` with `kind = "artifact"`, a fixed (non-percentile) threshold bound to `eye_guard_uv`, the on/off fold done the way `artifact_guard` does it but with a value that cannot trip when off. The guard must not mute the tone: if the engine keeps `holds` during the frozen stretch the tone continues by itself; if it does not, STOP and report rather than restructure `output`. Choose the metric band/window and the default `eye_guard_uv` so the Step 2 tests pass and a 30 uV, 0.3 s bump does NOT fire it; state the chosen values and why in the header. Add a header paragraph: what it catches, what it does not (slow drifts and small movements under the limit; it cannot tell a blink from genuine large slow activity).
+
+- [ ] **Step 5: Run the file's tests on both backends until green, then the mutation checks:** remove `kind = "artifact"` → the reward-cost test must fail; replace the fixed threshold with `percentile(target_pct: 95, window: 2 min)` → the clean-signal assertion must fail. Restore.
+
+- [ ] **Step 6: Full suite, regenerate catalog if needed, commit** `feat(smr_theta_gated): eye-movement guard so blinks are not scored as theta`.
+
 ### Task 2: Measure the defaults, then guide, catalog, changelog
 
 **Files:**
@@ -92,7 +123,7 @@
 
 - [ ] **Step 1: Find how `smr_consolidated`'s header figures were produced** (the replay over the file-I/O corpus; look in `tools/`, `tests/test_session_replay.py`, the `smr_spindle` plan in `docs/superpowers/plans/`) and reuse that tooling. If the corpus is not available locally, say so and measure on what is.
 
-- [ ] **Step 2: Measure, Rust backend, default controls, both threshold styles:** reward-held time, reward onsets per minute, tone-audible time, and how often each of the three conditions is individually true. Also for `theta_inhibit_rate` in {70, 80, 85, 90} and `reward_dwell` in {100, 250, 500} ms. Report `n` and medians.
+- [ ] **Step 2: Measure, Rust backend, default controls, both threshold styles:** reward-held time, reward onsets per minute, tone-audible time, and how often each of the three conditions is individually true, and how often the eye guard fires (with `eye_guard` on and off). Also for `theta_inhibit_rate` in {70, 80, 85, 90} and `reward_dwell` in {100, 250, 500} ms. Report `n` and medians.
 
 - [ ] **Step 3: Apply the default rule.** Keep `theta_inhibit_rate = 80` and `reward_dwell = 250 ms` if median reward-held time is >= 35%. Otherwise raise `theta_inhibit_rate` to the lowest listed value that reaches 35%; if none does, lower `reward_dwell` to 100 ms; if still short, leave the defaults at 90 / 100 ms and flag it prominently in the header and the report. Never touch the reward rule.
 
