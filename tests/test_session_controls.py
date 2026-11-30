@@ -35,13 +35,6 @@ ALPHA_THETA = [
 SMR = ["smr_spindle", "smr_consolidated", "smr_burst"]
 CONVERTED = ALPHA_THETA + SMR
 
-# Written with `repeat` from the start, so there is no hand-written phase list
-# to freeze. Each copies another protocol's session, and its default session is
-# pinned to that protocol's frozen list instead.
-BORN_WITH_REPEAT = {"smr_theta_gated": "smr_consolidated"}
-SMR_ALL = SMR + list(BORN_WITH_REPEAT)
-WITH_REPEAT = CONVERTED + list(BORN_WITH_REPEAT)
-
 # alpha_theta and alpha_theta_narrowband_melodic name `deep1`/`deep2` in
 # `autopilot.phases`, and refrain cannot name "every repeated block", so their
 # block count stays a literal 2. Only their block length is a setting.
@@ -50,7 +43,7 @@ FIXED_COUNT = {"alpha_theta", "alpha_theta_narrowband_melodic"}
 # Expected session controls: (default, low, high) in the unit the source uses.
 SESSION_CONTROLS = {
     **{n: {"block_len": (15, 10, 20, "min"), "block_count": (2, 1, 8, None)} for n in ALPHA_THETA},
-    **{n: {"block_len": (5, 2, 10, "min"), "block_count": (4, 1, 8, None)} for n in SMR_ALL},
+    **{n: {"block_len": (5, 2, 10, "min"), "block_count": (4, 1, 8, None)} for n in SMR},
 }
 for _n in FIXED_COUNT:
     del SESSION_CONTROLS[_n]["block_count"]
@@ -73,14 +66,7 @@ def test_default_session_unchanged_after_repeat(name):
     assert got == want
 
 
-@pytest.mark.parametrize("name", sorted(BORN_WITH_REPEAT))
-def test_default_session_matches_the_one_it_copies(name):
-    got = json.dumps(_ir(name)["session"], sort_keys=True)
-    want = json.dumps(BEFORE[BORN_WITH_REPEAT[name]], sort_keys=True)
-    assert got == want
-
-
-@pytest.mark.parametrize("name", WITH_REPEAT)
+@pytest.mark.parametrize("name", CONVERTED)
 def test_protocol_uses_repeat(name):
     src = (EEG / f"{name}.refrain").read_text()
     assert "repeat {" in src and "duration = block_len" in src
@@ -88,7 +74,7 @@ def test_protocol_uses_repeat(name):
     assert count in src
 
 
-@pytest.mark.parametrize("name", WITH_REPEAT)
+@pytest.mark.parametrize("name", CONVERTED)
 def test_session_controls_declared_and_not_live(name):
     controls = _ir(name)["controls"]
     for cname, (default, lo, hi, unit) in SESSION_CONTROLS[name].items():
@@ -100,7 +86,7 @@ def test_session_controls_declared_and_not_live(name):
         assert "block_count" not in controls
 
 
-@pytest.mark.parametrize("name", SMR_ALL)
+@pytest.mark.parametrize("name", SMR)
 def test_fewer_shorter_blocks_by_setting(name):
     # Settings for duration controls are in seconds.
     phases = _ir(name, settings={"block_count": 2, "block_len": 180})["session"]["phases"]

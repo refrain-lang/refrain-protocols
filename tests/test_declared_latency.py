@@ -48,11 +48,6 @@ EXCLUDED = {
     # Three stages, no smoothing: the raw envelope feeds a fluctuation
     # measure (variance, autocorrelation) that the smoother would distort.
     ("critical_fluctuation.refrain", "env"): "unsmoothed envelope for a fluctuation measure",
-    # The eye-movement guard's detector, not the envelope of a trained band:
-    # rectify + 300 ms exponential average so it rises before the theta
-    # envelope and outlasts it. A band_envelope's symmetric response cannot
-    # do both at a limit that ignores small bumps (see the file's header).
-    ("smr_theta_gated.refrain", "eye_level"): "rectified slow-wave detector for the eye guard",
     # 0.04-0.15 Hz heart-rate band via rectify, not Hilbert: a different
     # envelope method on a band whose bandwidth-time floor is ~9 s.
     ("hrv_resonance.refrain", "lf_env"): "rectify envelope on a sub-hertz band",
