@@ -284,10 +284,12 @@ def test_the_guard_rates_are_live(backend, control, threshold):
 
 
 @pytest.mark.parametrize("backend", _backends())
-def test_minimum_debounce_is_the_undebounced_file(backend):
-    # Both guards at the 4 ms floor reproduce the pre-debounce arrangement,
-    # sample for sample, through a theta step and through a blink.
-    undeb = _undebounced(PATH.read_text())
+@pytest.mark.parametrize("style", ["baseline", "adaptive"])
+def test_minimum_debounce_is_the_undebounced_file(backend, style):
+    # Every guard at the 4 ms floor reproduces the un-debounced arrangement,
+    # sample for sample, through a theta step and through a blink, in either
+    # guard style.
+    undeb = _undebounced(PATH.read_text(), style)
     assert "metric    = hold_for(" not in undeb
     for theta_uv, blink_uv in ((12.0, 0.0), (1.5, 100.0)):
         def run(src, settings):
@@ -297,12 +299,14 @@ def test_minimum_debounce_is_the_undebounced_file(backend):
                 at = int(BLINK_AT * FS)
                 x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
             ast = refrain.parse(src)
-            ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"}, settings=settings)
+            ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", "guard_style": style},
+                         settings=settings)
             return _run(ir, x, backend, fine=BLINK_WINDOW)
 
         a = run(PATH.read_text(), {"guard_debounce": 0.004})
         b = run(undeb, None)
         shared = (set(a) & set(b)) - {"_state"}
-        assert {"output/audio_gain", "inhibit/theta", "inhibit/hbeta", "muted"} <= shared
+        assert {"output/audio_gain", "inhibit/theta", "inhibit/hbeta", "inhibit/emg",
+                "muted"} <= shared
         for key in sorted(shared):
             np.testing.assert_array_equal(a[key], b[key], err_msg=f"{key} theta={theta_uv}")

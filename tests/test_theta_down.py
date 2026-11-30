@@ -86,6 +86,7 @@ def _signal(segments, seed: int = 0) -> np.ndarray:
 
 def _run(
     ir, x: np.ndarray, backend: str, *, skip_warmup: bool = False, controls=None, fine=None,
+    schedule=None,
 ) -> dict:
     """Push `x` on Cz; return each recorded stream, concatenated, one value per sample.
 
@@ -93,7 +94,8 @@ def _run(
     end_s), where they are one sample: inhibit taps and `muted` are reported
     once per chunk, so that is where they are read sample by sample. Outside it
     such a tap is the chunk's last value repeated. `_state` is the evaluator
-    state each sample was processed in.
+    state each sample was processed in. `schedule` maps a time in seconds to
+    `{control: value}`, written with `set_control` before that sample's chunk.
     """
     ev = Evaluator.live(
         ir, sample_rate_hz=float(FS), channel_names=CHANS,
@@ -105,11 +107,15 @@ def _run(
     X = np.zeros((len(x), len(CHANS)))
     X[:, SITE] = x
     a, b = (int(fine[0] * FS), int(fine[1] * FS)) if fine else (-1, -1)
+    pending = sorted((int(t * FS), c) for t, c in (schedule or {}).items())
     out: dict[str, list] = {}
     states: list[str] = []
     k = 0
     while k + CHUNK <= len(x) or (a <= k < b):
         step = 1 if a <= k < b else CHUNK
+        while pending and pending[0][0] <= k:
+            for name, value in pending.pop(0)[1].items():
+                ev.set_control(name, value)
         states += [ev.state] * step
         ev.step_chunk(X[k: k + step])
         for key, v in ev.last_streams().items():
@@ -169,7 +175,7 @@ def test_resolves_and_steps_on_both_backends(backend):
 
 def test_declared_latency_meets_floor():
     ir = ir_to_json_obj(_ir(Q21))
-    want = {"theta_envelope": 340.0, "high_beta_envelope": 320.0}
+    want = {"theta_envelope": 340.0, "high_beta_envelope": 320.0, "emg_envelope": 50.0}
     envelopes = {
         n for n, d in ir["derives"].items() if _chain(d["expression"])[0] == ["band_envelope"]
     }
@@ -337,35 +343,58 @@ def test_eye_guard_off_never_fires(backend):
 # --------------------------------------------------------------------------
 # guard debounce (shared helpers; smr_consolidated's tests use them too)
 # --------------------------------------------------------------------------
-_GUARD = re.compile(
-    r'  threshold "(\w+)_guard_t" \{\n'
-    r'    signal = "(\w+)"\n'
-    r'    type   = (percentile\([^\n]*\))\n'
-    r'  \}\n'
-    r'  inhibit "\1" \{\n'
-    r'    metric    = hold_for\(condition: above\("\2", "\1_guard_t"\), duration: guard_debounce\)\n'
-    r'    threshold = absolute\(value: 0\.5\)\n'
-    r'    action    = (mute\([^\n]*\))\n'
-    r'  \}'
+_STYLE_FOLD = re.compile(
+    r'guard_style == "baseline"\n\s*\? (?P<base>.*?)\n\s*: (?P<adapt>.*?)(?=\n  \})',
+    re.S,
 )
 
 
-def _undebounced(src: str) -> str:
-    """The pre-debounce arrangement of every debounced guard in `src`.
+def _one_style(src: str, style: str) -> str:
+    """`src` with every guard limit's `guard_style` fold resolved to one branch.
+
+    Resolving the fold by hand is what an inhibit's own `threshold` needs (it
+    must be a literal constructor call), and it is the R4 arrangement when
+    `style` is "adaptive": each guard's rolling percentile, unconditionally.
+    """
+    out, n = _STYLE_FOLD.subn(
+        lambda m: m.group("base" if style == "baseline" else "adapt"), src
+    )
+    assert n >= 1, "no guard_style fold found"
+    return out
+
+
+_GUARD = re.compile(
+    r'  threshold "(?P<g>\w+)_guard_t" \{\n'
+    r'    signal = "(?P<env>\w+)"\n'
+    r'    type   = (?P<type>.*?)\n'
+    r'  \}\n'
+    r'  inhibit "(?P=g)" \{\n'
+    r'    metric    = hold_for\(condition: above\("(?P=env)", "(?P=g)_guard_t"\), duration: guard_debounce\)\n'
+    r'    threshold = absolute\(value: 0\.5\)\n'
+    r'    action    = (?P<action>mute\([^\n]*\))\n'
+    r'  \}',
+    re.S,
+)
+
+
+def _undebounced(src: str, style: str = "adaptive") -> str:
+    """The un-debounced arrangement of every debounced guard, in one style.
 
     Each `threshold "<g>_guard_t"` + `inhibit "<g>" { metric = hold_for(...) }`
-    pair becomes the inhibit it replaced: `linear(<envelope>)` against the
-    same percentile, same action.
+    pair becomes a plain inhibit: `linear(<envelope>)` against that style's
+    limit, same action. In "adaptive" style this is the pre-debounce (R4)
+    form of the high-beta and theta guards; the muscle guard keeps its new
+    50-100 Hz envelope (its old `bandpower` form is not reproduced).
     """
     out, n = _GUARD.subn(
         lambda m: (
-            f'  inhibit "{m.group(1)}" {{\n'
-            f'    metric    = linear("{m.group(2)}", midpoint: 0 uV, slope: 1)\n'
-            f'    threshold = {m.group(3)}\n'
-            f'    action    = {m.group(4)}\n'
+            f'  inhibit "{m.group("g")}" {{\n'
+            f'    metric    = linear("{m.group("env")}", midpoint: 0 uV, slope: 1)\n'
+            f'    threshold = {m.group("type")}\n'
+            f'    action    = {m.group("action")}\n'
             f'  }}'
         ),
-        src,
+        _one_style(src, style),
     )
     assert n >= 1, "no debounced guard found"
     return out
@@ -394,14 +423,16 @@ HB_BURST_AT = WARMUP_S + 5.0
 
 
 def _hbeta_burst(dur_s: float, uv: float, backend: str, *, src: str | None = None,
-                 settings: dict | None = None, path: Path = PATH) -> dict:
+                 settings: dict | None = None, path: Path = PATH,
+                 bindings: dict | None = None) -> dict:
     """A Hann-windowed 25 Hz burst on a steady 1.5 uV high-beta background."""
     x = _signal([WARMUP, (10.0, 5.0, 1.5, 1.5)])
     t = np.arange(len(x)) / FS
     m = (t >= HB_BURST_AT) & (t < HB_BURST_AT + dur_s)
     x[m] += uv * np.hanning(m.sum()) * np.sin(2 * np.pi * 25.0 * t[m])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
-    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"}, settings=settings)
+    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", **(bindings or {})},
+                 settings=settings)
     s = _run(ir, x, backend, fine=(HB_BURST_AT - 0.5, HB_BURST_AT + 3.0))
     s["_debounce"] = _debounce_samples(ir)
     return s
@@ -434,9 +465,11 @@ def assert_rate_moves_guard_threshold(backend: str, path: Path, control: str, th
 
     The percentile moved from the inhibit into a `threshold` block when the
     guard was debounced; the rate control is still `live_tunable = true`, so
-    a host's `set_control` must still reach it.
+    a host's `set_control` must still reach it. The rates drive the limit in
+    "adaptive" guard style only.
     """
-    ir = resolve(refrain.parse_file(str(path)), BRAINBIT, bindings={"artifact_guard": "off"})
+    ir = resolve(refrain.parse_file(str(path)), BRAINBIT,
+                 bindings={"artifact_guard": "off", "guard_style": "adaptive"})
     x = _signal([(60.0, 5.0, 3.0, 1.5)], seed=4)
     x += np.random.default_rng(1).normal(0.0, 2.0, len(x))
     X = np.zeros((len(x), len(CHANS)))
@@ -474,13 +507,16 @@ def test_the_high_beta_rate_is_live(backend):
 
 
 @pytest.mark.parametrize("backend", _backends())
-def test_minimum_debounce_is_the_undebounced_guard(backend):
-    # At the 4 ms floor (one sample) the debounced guard is the guard it
+@pytest.mark.parametrize("style", ["baseline", "adaptive"])
+def test_minimum_debounce_is_the_undebounced_guard(backend, style):
+    # At the 4 ms floor (one sample) the debounced guards are the guards they
     # replaced: every stream and tap, sample for sample, on a short and a
-    # long burst.
+    # long burst, in either guard style.
     for dur, uv in ((0.2, 0.5), (1.0, 10.0)):
-        a = _hbeta_burst(dur, uv, backend, settings={"guard_debounce": 0.004})
-        b = _hbeta_burst(dur, uv, backend, src=_undebounced(PATH.read_text()))
+        a = _hbeta_burst(dur, uv, backend, settings={"guard_debounce": 0.004},
+                         bindings={"guard_style": style})
+        b = _hbeta_burst(dur, uv, backend, src=_undebounced(PATH.read_text(), style),
+                         bindings={"guard_style": style})
         shared = (set(a) & set(b)) - {"_state", "_debounce"}
         assert {"output/audio_gain", "inhibit/hbeta", "muted"} <= shared
         for key in sorted(shared):
