@@ -1,6 +1,6 @@
 {
   "schema": "protocol-meta/1",
-  "count": 50,
+  "count": 51,
   "protocols": [
     {
       "file": "protocols/eeg/alpha_coherence.refrain",
@@ -1431,6 +1431,50 @@
           "artifact_guard",
           "artifact_strictness",
           "smr_threshold_uv"
+        ]
+      }
+    },
+    {
+      "file": "protocols/eeg/smr_theta_gated.refrain",
+      "name": "smr_theta_gated",
+      "draft": true,
+      "meta": {
+        "version": "1.0.0",
+        "evidence": "established",
+        "description": "SMR (12-16 Hz) up-training with theta and high-beta inhibits on declared-latency envelopes - reward and tone only while all three are in range",
+        "title": "SMR training - theta and high-beta inhibits",
+        "summary": "Rewards raising 12-16 Hz sensorimotor rhythm while theta and high-beta stay low, with thresholds held from the warm-up by default. The tone plays only while all three hold.",
+        "family": "smr",
+        "threshold_style": "selectable",
+        "status": "draft",
+        "modality": "eeg",
+        "eyes": "open",
+        "goals": [
+          "focus_attention",
+          "sleep_quality"
+        ],
+        "author": "Peak Mind",
+        "citation": "Sterman M.B. & Lubar J.F. (foundational corpus, 1970s-1990s); the declared-latency envelope front end is a local implementation choice, not from that work",
+        "control_ref": "library/operant/smr_sham@1.0",
+        "advanced_controls": [
+          "site",
+          "block_len",
+          "block_count",
+          "smr_lo_hz",
+          "smr_hi_hz",
+          "theta_lo_hz",
+          "theta_hi_hz",
+          "hbeta_lo_hz",
+          "hbeta_hi_hz",
+          "smr_latency",
+          "reward_dwell",
+          "theta_inhibit_rate",
+          "hbeta_inhibit_rate",
+          "artifact_guard",
+          "artifact_strictness",
+          "smr_threshold_uv",
+          "theta_threshold_uv",
+          "hbeta_threshold_uv"
         ]
       }
     },

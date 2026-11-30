@@ -155,6 +155,16 @@ KNOWN_GAPS = {
     # "control kind 'duration' not renderable", the same first reason as the
     # two files above. What it would say once that one closes is not known.
     "smr_burst.refrain",
+    #
+    # `smr_theta_gated` shares `smr_consolidated`'s front end and session but
+    # has no derive-wrapping inhibit, so gap (3) above does not apply. Measured
+    # at refrain v0.28.0 by removing them one at a time: (1) `duration`
+    # controls (`smr_latency`, `reward_dwell`, `block_len`) -> "control kind
+    # 'duration' not renderable", reached first; with those inlined, the
+    # `repeat` session -> "session `repeat` not in subset"; with `smr_latency`
+    # restored as a `number` control, (2) -> "AttributeError: 'NameRef' object
+    # has no attribute 'value'". With all three removed it describes in-subset.
+    "smr_theta_gated.refrain",
 }
 # Closed by refrain-lang/refrain#39: composite_smr_theta_cz (weighted composite) and
 # hrv_resonance (passthrough / lf_envelope / auto_range / bare-ref reward) are now
