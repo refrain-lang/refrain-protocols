@@ -126,6 +126,7 @@ def _run(
         k += step
     streams = {k: np.concatenate(v) for k, v in out.items()}
     streams["_state"] = states
+    streams["_seeds"] = ev.seed_report()
     return streams
 
 
@@ -270,41 +271,100 @@ def _after_onset(s: dict, seconds: float) -> dict:
     return _window(s, BLINK_AT, BLINK_AT + seconds)
 
 
+# The eye guard's limit is relative to the warm-up (median of `eye_level` x
+# `eye_guard_margin`, 2.0), so its tests run on a REALISTIC eye-band floor:
+# 1.3-4 Hz noise at 8 uV rms, a ~5.4 uV `eye_level` median, as on both real
+# recordings. On the test signal's own near-silent eye band (0.64 uV) a
+# relative limit means nothing. The earlier "a 30 uV bump must not fire" rule
+# is dropped (it contradicts tail coverage on a realistic floor, and a 30 uV
+# slow deflection does contaminate the theta reading); tail coverage is a
+# measured fraction, pinned with a band.
+def eye_floor(n: int, rms: float = 8.0, seed: int = 3) -> np.ndarray:
+    from scipy import signal as sg
+
+    sos = sg.butter(2, [1.3, 4.0], "band", fs=FS, output="sos")
+    y = sg.sosfilt(sos, np.random.default_rng(seed).standard_normal(n + 5000))[5000:]
+    return y / np.sqrt(np.mean(y ** 2)) * rms
+
+
+def eye_session(path: Path, backend: str, *, blink_uv: float = 0.0, run=None,
+                transient_at: float | None = None, **bindings) -> dict:
+    x = _signal([WARMUP, run or (20.0, 8.0, 1.5, 0.5)])
+    x += eye_floor(len(x))
+    if blink_uv:
+        n = int(0.3 * FS)
+        at = int(BLINK_AT * FS)
+        x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
+    if transient_at is not None:
+        at = int(transient_at * FS)
+        x[at: at + int(0.5 * FS)] += 500.0
+    ir = resolve(refrain.parse_file(str(path)), BRAINBIT,
+                 bindings={"artifact_guard": "off", **bindings})
+    return _run(ir, x, backend, fine=(WARMUP_S - 20.0, WARMUP_S + 20.0))
+
+
+def assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor(backend, path):
+    blink = eye_session(path, backend, blink_uv=100.0)
+    on = np.flatnonzero(_window(blink, BLINK_AT, BLINK_AT + 2.0)["inhibit/eye"] > 0.5)
+    # Measured at margin 2.0: on from 136 ms to 1020 ms after onset.
+    assert on.size and on[0] * 1000 / FS <= 200, "the guard missed the blink's peak"
+    assert on[-1] * 1000 / FS >= 900, on[-1] * 1000 / FS
+    floor = eye_session(path, backend)
+    rate = _window(floor, WARMUP_S - 20.0, WARMUP_S + 20.0)["inhibit/eye"].mean()
+    # Measured 1.1% on the realistic floor alone; pinned as a band.
+    assert 0.002 <= rate <= 0.03, rate
+
+
 @pytest.mark.parametrize("backend", _backends())
-def test_eye_guard_fires_on_a_blink_and_not_on_clean_signal(backend):
-    blink = _after_onset(_blink(100.0, backend), 0.3)
-    assert blink["inhibit/eye"].any(), "the guard missed a 100 uV blink"
-    # 20 s of stationary clean signal at the end of the warm-up (where a
-    # rolling percentile would be fully trained and fire on its top few
-    # percent), then the 20 s of clean run.
-    clean = _window(_blink(0.0, backend), WARMUP_S - 20.0, WARMUP_S + 20.0)
-    assert not clean["inhibit/eye"].any(), "the guard fired on clean signal"
-    # The limit sits above a 30 uV slow bump: small movements are not blinks.
-    small = _after_onset(_blink(30.0, backend), 2.0)
-    assert not small["inhibit/eye"].any(), "a 30 uV bump tripped the guard"
+def test_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor(backend):
+    assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor(backend, PATH)
+
+
+def assert_eye_limit_is_the_warmup_median(backend, path):
+    s = eye_session(path, backend)
+    run_at = s["_state"].index("run")
+    want = float(np.median(s["eye_level"][run_at - 60 * FS: run_at]))
+    seed = s["_seeds"]["eye_guard_uv"]
+    assert seed["status"] == "seeded"
+    assert seed["value"] == pytest.approx(want, rel=0.02), (seed["value"], want)
+    # One 0.5 s, 500 uV step in the warm-up moves the seeded limit <= 10%.
+    hit = eye_session(path, backend, transient_at=90.0)["_seeds"]["eye_guard_uv"]["value"]
+    assert hit == pytest.approx(seed["value"], rel=0.10), (hit, seed["value"])
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_limit_is_the_warmup_median(backend):
+    assert_eye_limit_is_the_warmup_median(backend, PATH)
 
 
 @pytest.mark.parametrize("backend", _backends())
 def test_slow_contact_wobble_does_not_fire_the_guard(backend):
     # A poorly settled contact leaves tens of uV of slow wobble between the
-    # host's 0.5 Hz high-pass and about 1.5 Hz. It is not an eye event, and on
-    # real recordings it is what kept a 0.5 Hz-edged guard on for a third of
-    # the session. 25 uV at 0.8 Hz, through the whole run.
-    x = _signal([WARMUP, CLEAN_RUN])
-    t = np.arange(len(x)) / FS
-    run = t >= WARMUP_S
-    x[run] += 25.0 * np.sin(2 * np.pi * 0.8 * t[run])
-    s = _run(_ir(artifact_guard="off"), x, backend, fine=(WARMUP_S, WARMUP_S + 5.0))
-    assert not _window(s, WARMUP_S, WARMUP_S + 20.0)["inhibit/eye"].any()
+    # host's 0.5 Hz high-pass and about 1.5 Hz. It is not an eye event. 25 uV
+    # at 0.8 Hz through the whole run, on the realistic floor: the guard stays
+    # within the floor's own band.
+    floor = eye_session(PATH, backend)
+    t = np.arange(len(floor["output/audio_gain"])) / FS
+    x = _signal([WARMUP, CLEAN_RUN]) + eye_floor(len(t))
+    x[t >= WARMUP_S] += 25.0 * np.sin(2 * np.pi * 0.8 * t[t >= WARMUP_S])
+    w = _run(_ir(artifact_guard="off"), x, backend, fine=(WARMUP_S, WARMUP_S + 20.0))
+    rate = _window(w, WARMUP_S, WARMUP_S + 20.0)["inhibit/eye"].mean()
+    base = _window(floor, WARMUP_S, WARMUP_S + 20.0)["inhibit/eye"].mean()
+    assert rate <= max(0.03, 2 * base), (rate, base)
 
 
 @pytest.mark.parametrize("backend", _backends())
 def test_eye_guard_covers_the_theta_tail(backend):
-    s = _after_onset(_blink(100.0, backend), 2.0)
-    theta_high = s["theta_envelope"] > s["theta_t"]
-    assert theta_high.sum() >= 0.3 * FS, "the blink never pushed theta over threshold"
-    covered = s["inhibit/eye"][theta_high] > 0.5
-    assert covered.mean() >= 0.90, covered.mean()
+    # Theta over threshold BECAUSE of the blink (over in the blink run, not in
+    # the matched run without it - the floor itself pushes theta over now and
+    # then, and no blink detector should cover that). Measured at margin 2.0:
+    # 356 ms of such samples, 100% covered. Pinned as a band.
+    blink = _window(eye_session(PATH, backend, blink_uv=100.0), BLINK_AT, BLINK_AT + 2.0)
+    floor = _window(eye_session(PATH, backend), BLINK_AT, BLINK_AT + 2.0)
+    due = (blink["theta_envelope"] > blink["theta_t"]) & ~(floor["theta_envelope"] > floor["theta_t"])
+    assert due.sum() >= 0.2 * FS, due.sum()
+    covered = (blink["inhibit/eye"][due] > 0.5).mean()
+    assert 0.95 <= covered <= 1.0, covered
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -329,9 +389,10 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
     high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
     assert high["output/audio_gain"].mean() < low["output/audio_gain"].mean() - 0.3
     assert (high["reward.event.holds"] > 0.5).mean() <= 0.10
-    assert not _window(s, WARMUP_S, WARMUP_S + 20)["inhibit/eye"].any(), (
-        "a sustained theta rise tripped the eye guard"
-    )
+    # ...and, on the realistic eye-band floor, the guard stays within the
+    # floor's own band while theta is up.
+    e = eye_session(PATH, backend, run=(20.0, 5.0, 6.0, 0.5))
+    assert _window(e, WARMUP_S, WARMUP_S + 20)["inhibit/eye"].mean() <= 0.03
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -344,12 +405,12 @@ def test_eye_guard_off_never_fires(backend):
 # guard debounce (shared helpers; smr_consolidated's tests use them too)
 # --------------------------------------------------------------------------
 _STYLE_FOLD = re.compile(
-    r'guard_style == "baseline"\n\s*\? (?P<base>.*?)\n\s*: (?P<adapt>.*?)(?=\n  \})',
+    r'(?:emg_)?guard_style == "baseline"\n\s*\? (?P<base>.*?)\n\s*: (?P<adapt>.*?)(?=\n  \})',
     re.S,
 )
 
 
-_MARGIN_FOLD = re.compile(r'\(guard_style == "baseline" \? (?P<margin>\w+) : 1\)')
+_MARGIN_FOLD = re.compile(r'\((?:emg_)?guard_style == "baseline" \? (?P<margin>\w+) : 1\)')
 
 
 def _one_style(src: str, style: str) -> str:
@@ -527,11 +588,11 @@ def test_minimum_debounce_is_the_undebounced_guard(backend, style):
     # replaced: every stream and tap, sample for sample, on a short and a
     # long burst, in either guard style.
     for dur, uv in ((0.2, 0.5), (1.0, 10.0)):
-        a = _hbeta_burst(dur, uv, backend, settings={"guard_debounce": 0.004},
-                         bindings={"guard_style": style})
+        both = {"guard_style": style, "emg_guard_style": style}
+        a = _hbeta_burst(dur, uv, backend, settings={"guard_debounce": 0.004}, bindings=both)
         b = _hbeta_burst(dur, uv, backend, src=_undebounced(PATH.read_text(), style),
-                         bindings={"guard_style": style})
-        shared = (set(a) & set(b)) - {"_state", "_debounce"}
+                         bindings=both)
+        shared = (set(a) & set(b)) - {"_state", "_debounce", "_seeds"}
         assert {"output/audio_gain", "inhibit/hbeta", "muted"} <= shared
         for key in sorted(shared):
             np.testing.assert_array_equal(a[key], b[key], err_msg=f"{key} ({dur} s)")

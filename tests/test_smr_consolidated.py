@@ -28,7 +28,8 @@ from refrain.resolver import resolve  # noqa: E402
 
 from test_theta_down import (  # noqa: E402
     BRAINBIT, FS, Q21, WARMUP_S, _backends, _debounce_samples, _longest_run, _run, _signal,
-    _undebounced, _window, assert_long_hbeta_crossing_cuts_and_stays_cut,
+    _undebounced, _window, assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor,
+    assert_eye_limit_is_the_warmup_median, assert_long_hbeta_crossing_cuts_and_stays_cut,
     assert_rate_moves_guard_threshold, assert_short_hbeta_crossing_does_not_cut,
 )
 
@@ -58,7 +59,14 @@ def _source_without_guard() -> str:
     What `eye_guard = "off"` must be indistinguishable from. The two controls
     stay declared (they feed nothing once the inhibit is gone).
     """
-    return _without(_without(PATH.read_text(), 'derive "eye_level"'), 'inhibit "eye"')
+    src = PATH.read_text()
+    for block in ('derive "eye_level"', 'derive "eye_guard_level"', 'inhibit "eye"'):
+        src = _without(src, block)
+    # ...and the seed that reads the removed derive (the controls stay).
+    src, n = re.subn(r'\n      seed = percentile \{\n        from       = "eye_level"\n.*?\n      \}', "",
+                     src, flags=re.S)
+    assert n == 1
+    return src
 
 
 def _blink(blink_uv: float, backend: str, *, src: str | None = None, **bindings) -> dict:
@@ -91,8 +99,10 @@ def test_eye_guard_block_is_the_same_as_theta_down():
         ir = ir_to_json_obj(resolve(refrain.parse_file(str(path)), Q21))
         return (
             ir["derives"]["eye_level"],
+            ir["derives"]["eye_guard_level"],
             ir["inhibits"]["eye"],
             ir["controls"]["eye_guard_uv"],
+            ir["controls"]["eye_guard_margin"],
         )
 
     assert block(PATH) == block(THETA_DOWN)
@@ -101,19 +111,18 @@ def test_eye_guard_block_is_the_same_as_theta_down():
         guard = ir.controls["eye_guard"]
         assert (guard.choices, guard.default_mode) == (("on", "off"), "on"), path.name
         listed = {e["value"] for e in ir_to_json_obj(ir)["meta"]["advanced_controls"]["elements"]}
-        assert {"eye_guard", "eye_guard_uv"} <= listed, path.name
+        assert {"eye_guard", "eye_guard_margin", "eye_guard_uv"} <= listed, path.name
 
 
 @pytest.mark.parametrize("backend", _backends())
-def test_eye_guard_fires_on_a_blink_and_not_on_clean_signal(backend):
-    blink = _after_onset(_blink(100.0, backend), 0.3)
-    assert blink["inhibit/eye"].any(), "the guard missed a 100 uV blink"
-    # The stationary end of the warm-up (where a rolling percentile would be
-    # trained and fire on its top few percent), then the clean run.
-    clean = _window(_blink(0.0, backend), WARMUP_S - 20.0, WARMUP_S + 20.0)
-    assert not clean["inhibit/eye"].any(), "the guard fired on clean signal"
-    small = _after_onset(_blink(30.0, backend), 2.0)
-    assert not small["inhibit/eye"].any(), "a 30 uV bump tripped the guard"
+def test_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor(backend):
+    # Same block as theta_down, same realistic eye-band floor and pins.
+    assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_limit_is_the_warmup_median(backend):
+    assert_eye_limit_is_the_warmup_median(backend, PATH)
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -152,15 +161,15 @@ def test_the_eye_guard_barely_changes_the_reward_at_the_default_debounce(backend
         _blink_holds(8.0, backend, "on"), _blink_holds(8.0, backend, "off")
     )
     # SMR sitting on its threshold, the reward chattering: the frozen value
-    # differs from the live one on a few tens of ms (measured 64 ms of 2 s),
-    # with the same number of reward onsets.
+    # differs from the live one briefly (measured 116 ms of 2 s with the
+    # relative eye limit), with at most one reward onset more or fewer.
     on, off = _blink_holds(5.0, backend, "on"), _blink_holds(5.0, backend, "off")
-    assert 0 < (on != off).sum() <= 0.1 * FS, (on != off).sum()
+    assert 0 < (on != off).sum() <= 0.2 * FS, (on != off).sum()
 
     def onsets(h):
         return int(np.sum(np.diff(h.astype(int)) == 1))
 
-    assert onsets(on) == onsets(off)
+    assert abs(onsets(on) - onsets(off)) <= 1
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -202,7 +211,9 @@ def test_sustained_high_theta_silences_the_tone(backend):
     # 12 uV of theta, no transient, against a 3 uV warm-up: after one theta
     # latency the tone is off and the session reads as muted.
     s = _window(_theta_run(12.0, backend), WARMUP_S + 0.5, WARMUP_S + 4.0)
-    assert (s["inhibit/eye"] < 0.5).all(), "this is a theta test, not a blink"
+    # (The eye guard may flag here too: on this near-silent synthetic eye band
+    # its relative limit is ~1.3 uV, which 12 uV of theta leaks past. It is a
+    # flag and does not touch the tone.)
     assert (s["inhibit/theta"] > 0.5).mean() >= 0.95
     assert (s["output/audio_gain"] == 0).mean() >= 0.95
     assert (s["muted"] > 0.5).mean() >= 0.95
@@ -228,7 +239,7 @@ def test_eye_guard_off_is_the_file_without_the_guard(backend):
     off = _blink(100.0, backend, eye_guard="off")
     without = _blink(100.0, backend, src=_source_without_guard())
     assert not off["inhibit/eye"].any()
-    shared = (set(off) & set(without)) - {"_state", "eye_level"}
+    shared = (set(off) & set(without)) - {"_state", "_seeds", "eye_level", "eye_guard_level"}
     assert {"output/audio_gain", "reward.event.holds", "smr_envelope", "smr_t"} <= shared
     for key in sorted(shared):
         np.testing.assert_array_equal(off[key], without[key], err_msg=key)
@@ -304,13 +315,15 @@ def test_minimum_debounce_is_the_undebounced_file(backend, style):
                 at = int(BLINK_AT * FS)
                 x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
             ast = refrain.parse(src)
-            ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", "guard_style": style},
+            ir = resolve(ast, BRAINBIT,
+                         bindings={"artifact_guard": "off", "guard_style": style,
+                                   "emg_guard_style": style},
                          settings=settings)
             return _run(ir, x, backend, fine=BLINK_WINDOW)
 
         a = run(PATH.read_text(), {"guard_debounce": 0.004})
         b = run(undeb, None)
-        shared = (set(a) & set(b)) - {"_state"}
+        shared = (set(a) & set(b)) - {"_state", "_seeds"}
         assert {"output/audio_gain", "inhibit/theta", "inhibit/hbeta", "inhibit/emg",
                 "muted"} <= shared
         for key in sorted(shared):

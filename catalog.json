@@ -1386,6 +1386,7 @@
           "artifact_guard",
           "artifact_strictness",
           "guard_style",
+          "emg_guard_style",
           "hbeta_guard_margin",
           "theta_guard_margin",
           "emg_guard_margin",
@@ -1394,6 +1395,7 @@
           "emg_guard_uv",
           "guard_debounce",
           "eye_guard",
+          "eye_guard_margin",
           "eye_guard_uv",
           "smr_threshold_uv"
         ]
@@ -1478,12 +1480,14 @@
           "artifact_guard",
           "artifact_strictness",
           "guard_style",
+          "emg_guard_style",
           "hbeta_guard_margin",
           "emg_guard_margin",
           "hbeta_guard_uv",
           "emg_guard_uv",
           "guard_debounce",
           "eye_guard",
+          "eye_guard_margin",
           "eye_guard_uv",
           "theta_threshold_uv"
         ]
