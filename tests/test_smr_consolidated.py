@@ -167,11 +167,13 @@ def test_the_eye_guard_barely_changes_the_reward_at_the_default_debounce(backend
 def test_a_large_blink_silences_the_tone_through_the_theta_mute(backend):
     # Since 1.2.0: the blink's 4-7 Hz content lifts the theta envelope over
     # its 95th percentile, so the theta mute cuts the tone, then it comes back.
-    # Measured 292-992 ms after onset: the theta crossing starts at 196 ms and
-    # the 100 ms guard debounce holds the cut off until 292 ms (196-992 ms
-    # before the debounce). The reward is not cut.
+    # Measured 408-888 ms after onset with the held theta limit (3 x the
+    # warm-up median): the blink's theta level crosses it from 312 ms and the
+    # 100 ms guard debounce holds the cut off until 408 ms. (292-992 ms with
+    # the rolling 95th-percentile limit; 196-992 ms before the debounce.) The
+    # reward is not cut.
     s = _blink(100.0, backend)
-    during = _window(s, BLINK_AT + 0.35, BLINK_AT + 0.95)
+    during = _window(s, BLINK_AT + 0.45, BLINK_AT + 0.85)
     after = _window(s, BLINK_AT + 1.2, BLINK_AT + 2.0)
     assert (during["inhibit/theta"] > 0.5).any()
     assert (during["output/audio_gain"] == 0).mean() >= 0.95
@@ -236,7 +238,7 @@ def test_eye_guard_off_is_the_file_without_the_guard(backend):
 @pytest.mark.parametrize("backend", _backends())
 def test_the_theta_mute_waits_for_the_debounce(backend):
     s = _window(_theta_run(12.0, backend), WARMUP_S, WARMUP_S + 4.0)
-    start, _ = _longest_run(s["theta_envelope"] > s["theta_guard_t"])
+    start, _ = _longest_run(s["theta_guard_level"] > s["theta_guard_t"])
     cut = np.flatnonzero(s["output/audio_gain"] == 0)[0]
     n = _debounce_samples(resolve(refrain.parse_file(str(PATH)), BRAINBIT))
     assert n - 2 <= cut - start <= n + 1, (cut - start, n)
@@ -255,9 +257,12 @@ def test_a_theta_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backen
     t = np.arange(len(x)) / FS
     m = (t >= at) & (t < at + 0.4)
     x[m] += 2.8 * np.hanning(m.sum()) * np.sin(2 * np.pi * 5.5 * t[m])
-    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"artifact_guard": "off"})
+    # Adaptive guard style: the debounce mechanics against the rolling limit
+    # (see test_theta_down's note on _ADAPTIVE).
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT,
+                 bindings={"artifact_guard": "off", "guard_style": "adaptive"})
     s = _window(_run(ir, x, backend, fine=(at - 0.5, at + 3.0)), at - 0.5, at + 3.0)
-    _, run = _longest_run(s["theta_envelope"] > s["theta_guard_t"])
+    _, run = _longest_run(s["theta_guard_level"] > s["theta_guard_t"])
     assert 0 < run < _debounce_samples(ir), run
     assert not s["inhibit/theta"].any()
     assert not s["inhibit/eye"].any(), "this is a theta test, not a blink"

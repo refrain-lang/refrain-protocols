@@ -349,6 +349,9 @@ _STYLE_FOLD = re.compile(
 )
 
 
+_MARGIN_FOLD = re.compile(r'\(guard_style == "baseline" \? (?P<margin>\w+) : 1\)')
+
+
 def _one_style(src: str, style: str) -> str:
     """`src` with every guard limit's `guard_style` fold resolved to one branch.
 
@@ -360,6 +363,10 @@ def _one_style(src: str, style: str) -> str:
         lambda m: m.group("base" if style == "baseline" else "adapt"), src
     )
     assert n >= 1, "no guard_style fold found"
+    # ...and the margin fold inside each guard's level derive.
+    out = _MARGIN_FOLD.sub(
+        lambda m: m.group("margin") if style == "baseline" else "1", out
+    )
     return out
 
 
@@ -438,19 +445,26 @@ def _hbeta_burst(dur_s: float, uv: float, backend: str, *, src: str | None = Non
     return s
 
 
+# The debounce mechanics are tested in "adaptive" guard style, where the
+# guard level is the envelope itself and the limit the rolling percentile -
+# the same `hold_for` either way (the minimum-debounce equivalence below runs
+# both styles). Baseline-style detection is in test_guard_limits.py.
+_ADAPTIVE = {"guard_style": "adaptive"}
+
+
 def assert_short_hbeta_crossing_does_not_cut(backend: str, path: Path) -> None:
-    s = _hbeta_burst(0.2, 0.5, backend, path=path)
+    s = _hbeta_burst(0.2, 0.5, backend, path=path, bindings=_ADAPTIVE)
     w = _window(s, HB_BURST_AT - 0.5, HB_BURST_AT + 3.0)
-    _, run = _longest_run(w["high_beta_envelope"] > w["hbeta_guard_t"])
+    _, run = _longest_run(w["hbeta_guard_level"] > w["hbeta_guard_t"])
     assert 0 < run < s["_debounce"], f"crossing {run} samples - not a sub-debounce crossing"
     assert not w["inhibit/hbeta"].any()
     assert (w["output/audio_gain"] > 0).all(), "a sub-debounce crossing cut the tone"
 
 
 def assert_long_hbeta_crossing_cuts_and_stays_cut(backend: str, path: Path) -> None:
-    s = _hbeta_burst(1.0, 10.0, backend, path=path)
+    s = _hbeta_burst(1.0, 10.0, backend, path=path, bindings=_ADAPTIVE)
     w = _window(s, HB_BURST_AT - 0.5, HB_BURST_AT + 3.0)
-    start, run = _longest_run(w["high_beta_envelope"] > w["hbeta_guard_t"])
+    start, run = _longest_run(w["hbeta_guard_level"] > w["hbeta_guard_t"])
     assert run > 3 * s["_debounce"], run
     cut = np.flatnonzero(w["output/audio_gain"] == 0)
     delay = cut[0] - start
