@@ -115,10 +115,65 @@ def test_eye_guard_fires_on_a_blink_and_not_on_clean_signal(backend):
 
 
 @pytest.mark.parametrize("backend", _backends())
-def test_a_blink_does_not_raise_the_tone_with_guard_on(backend):
-    blink = _after_onset(_blink(100.0, backend), 2.0)["output/audio_gain"]
-    clean = _after_onset(_blink(0.0, backend), 2.0)["output/audio_gain"]
+def test_a_blink_does_not_swell_the_smr_tone(backend):
+    # Why the eye guard is a flag and not a mute here: on the SMR tone path
+    # alone - the file with its theta mute removed, which is the 1.1.0 path -
+    # a 100 uV blink lifts the tone by at most ~0.011, so there is no
+    # blink-driven swell for the eye guard to silence.
+    no_theta = _without(PATH.read_text(), 'inhibit "theta"')
+    blink = _after_onset(_blink(100.0, backend, src=no_theta), 2.0)["output/audio_gain"]
+    clean = _after_onset(_blink(0.0, backend, src=no_theta), 2.0)["output/audio_gain"]
+    assert (blink > 0).all(), "something else silenced the tone - the swell is unmeasured"
     assert (blink - clean).max() < 0.02, (blink - clean).max()
+
+
+def _blink_holds(smr_uv: float, backend: str, eye_guard: str) -> np.ndarray:
+    x = _signal([WARMUP, (20.0, smr_uv, 1.5, 0.5)])
+    n = int(0.3 * FS)
+    at = int(BLINK_AT * FS)
+    x[at: at + n] += 100.0 * np.sin(np.pi * np.arange(n) / n) ** 2
+    ir = resolve(
+        refrain.parse_file(str(PATH)), BRAINBIT,
+        bindings={"artifact_guard": "off", "eye_guard": eye_guard},
+    )
+    s = _run(ir, x, backend, fine=BLINK_WINDOW)
+    return _after_onset(s, 2.0)["reward.event.holds"] > 0.5
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_the_eye_guard_barely_changes_the_reward_at_the_default_debounce(backend):
+    # Pinned so the header's "adds little here" stays true or gets rewritten.
+    # With a 4 ms de-bounce and no tolerance there is no streak to protect:
+    # the guard's freeze only holds `holds` at its pre-blink value.
+    # SMR steady above threshold: the same, sample for sample.
+    np.testing.assert_array_equal(
+        _blink_holds(8.0, backend, "on"), _blink_holds(8.0, backend, "off")
+    )
+    # SMR sitting on its threshold, the reward chattering: the frozen value
+    # differs from the live one on a few tens of ms (measured 64 ms of 2 s),
+    # with the same number of reward onsets.
+    on, off = _blink_holds(5.0, backend, "on"), _blink_holds(5.0, backend, "off")
+    assert 0 < (on != off).sum() <= 0.1 * FS, (on != off).sum()
+
+    def onsets(h):
+        return int(np.sum(np.diff(h.astype(int)) == 1))
+
+    assert onsets(on) == onsets(off)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_large_blink_silences_the_tone_through_the_theta_mute(backend):
+    # Since 1.2.0: the blink's 4-7 Hz content lifts the theta envelope over
+    # its 95th percentile, so the theta mute cuts the tone (measured 196-992 ms
+    # after onset), then it comes back. The reward is not cut.
+    s = _blink(100.0, backend)
+    during = _window(s, BLINK_AT + 0.25, BLINK_AT + 0.95)
+    after = _window(s, BLINK_AT + 1.2, BLINK_AT + 2.0)
+    assert (during["inhibit/theta"] > 0.5).any()
+    assert (during["output/audio_gain"] == 0).mean() >= 0.95
+    assert (during["muted"] > 0.5).mean() >= 0.95
+    assert (after["output/audio_gain"] > 0).all(), "the tone did not come back"
+    assert (_after_onset(s, 2.0)["reward.event.holds"] > 0.5).all()
 
 
 # --------------------------------------------------------------------------

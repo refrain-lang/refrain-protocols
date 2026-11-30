@@ -49,7 +49,7 @@ EXCLUDED = {
     # measure (variance, autocorrelation) that the smoother would distort.
     ("critical_fluctuation.refrain", "env"): "unsmoothed envelope for a fluctuation measure",
     # The eye-movement guard's detector, not the envelope of a trained band:
-    # rectify + 300 ms exponential average so it rises before the theta
+    # rectify + 200 ms exponential average so it rises before the theta
     # envelope and outlasts it. A band_envelope's symmetric response cannot
     # do both at a limit that ignores small bumps (see the file's header).
     ("theta_down.refrain", "eye_level"): "rectified slow-wave detector for the eye guard",

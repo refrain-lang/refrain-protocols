@@ -43,9 +43,15 @@
 //   - Muscle (50-100 Hz), high-beta (16-30 Hz) and, since 1.2.0, THETA
 //     (4-7 Hz) MUTE the tone with a 200 ms release. Muscle and high-beta are
 //     artifact, so they silence everything. Theta is set loose - 95th
-//     percentile of the trainee's own last 2 minutes - so it cuts the
-//     feedback only on large theta excursions, the way a theta inhibit is
-//     used when theta is not the target.
+//     percentile of the trainee's own last 2 minutes - the way a theta
+//     inhibit is used when theta is not the target. Two things a percentile
+//     does that "only on large excursions" would hide: it fires at its own
+//     rate whatever the signal (on stationary theta, about 5% of samples plus
+//     each 200 ms release), and it RE-CENTRES - truly sustained high theta
+//     un-mutes after about 6 s (5% of the 2-minute window) and the tone comes
+//     back while theta is still high. It cuts short excursions, not states.
+//     A blink is such an excursion: its 4-7 Hz content trips this mute (see
+//     EYE-MOVEMENT GUARD).
 //     Why the change: until 1.1.0 theta was a `flag()` that paused credit,
 //     and measured in a live session it did nothing - tone audible 80% with it
 //     on against 84% off, reward held 64% against 58% - because this
@@ -108,9 +114,18 @@
 //   far over the 95th percentile, and on both backends a 100 uV, 0.3 s blink
 //   silences the tone from 196 to 992 ms after onset (the theta mute plus its
 //   200 ms release), while the reward loses 0 s. That is consistent with
-//   this file's rule that artifact silences everything. The eye guard's job
-//   here is the credit: it freezes the reward clock through the blink on the
-//   blink's size, whatever the trainee's theta level. It cannot tell a blink
+//   this file's rule that artifact silences everything (tested).
+//   WHAT THE EYE GUARD ADDS HERE IS LITTLE. It marks blink samples
+//   unobservable, which freezes the reward's streak - but the reward is a
+//   4 ms de-bounce with no tolerance and SMR barely moves on a blink, so
+//   there is little at stake. Measured on both backends (tested): with SMR
+//   steady above threshold, `reward.event.holds` through a 100 uV blink is
+//   identical sample for sample with the guard on and off; with SMR sitting
+//   on its threshold and the reward chattering, the guard holds `holds` at
+//   its pre-blink value and so differs on 64 ms of a 2 s window, with the
+//   same number of reward onsets. It is here so the block is the same in every
+//   protocol that carries it, and it starts to matter if this file ever gets
+//   a duration criterion. It cannot tell a blink
 //   from genuine large slow (delta) activity above the limit, and misses
 //   blinks under it.
 //   NOT USABLE AT FRONTAL SITES AS IT STANDS (measured live). `theta_down` was
@@ -145,7 +160,7 @@ protocol "smr_consolidated" {
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds"
     title             = "SMR training - continuous feedback"
-    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions silence it too; the 8-12 Hz band and blinks pause credit without taking it away."
+    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away."
     family            = "smr"
     threshold_style   = "selectable"
     status            = "draft"

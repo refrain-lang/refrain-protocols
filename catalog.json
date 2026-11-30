@@ -1353,7 +1353,7 @@
         "evidence": "exploratory",
         "description": "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds",
         "title": "SMR training - continuous feedback",
-        "summary": "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions silence it too; the 8-12 Hz band and blinks pause credit without taking it away.",
+        "summary": "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away.",
         "family": "smr",
         "threshold_style": "selectable",
         "status": "draft",
