@@ -109,6 +109,19 @@
 //       theta envelope sits over threshold.
 //     - the limit is FOR Cz. Frontal sites see blinks several times larger,
 //       and an 11 uV limit would fire there constantly; raise it per site.
+//     - NOT USABLE AT FRONTAL SITES AS IT STANDS (measured live). `theta_down` was
+//       run live with the electrode at a frontal midline site (Fz), eyes open,
+//       with the earlier 0.5-4 Hz detector. Over the warm-up and first two
+//       minutes: 1-3 Hz activity 15-45 uV (under 10 uV at Cz on the same
+//       person); the theta envelope read 6.4-9.8 uV against about 4 at Cz; its
+//       correlation with an offline 4-7 Hz envelope fell to 0.48 (0.84 at Cz);
+//       the tone separated low from high real theta only weakly (0.44 vs 0.33;
+//       at Cz 0.76 vs 0.22); the warm-up-seeded threshold landed at 7.7 uV
+//       because eye activity inflated the warm-up; and the eye guard was on
+//       91-100% of the time. So the 11 uV limit is a Cz value, and at frontal
+//       sites with eyes open the theta envelope is dominated by eye activity,
+//       which a flag-only guard cannot keep out of the tone. A future template
+//       must make the limit (and more) site-dependent; this file does not.
 //     - REAL: replayed through the Rust engine on two BrainBit Flex Cz
 //       recordings (6.3 and 17.5 min), each high-passed first at 0.5 Hz
 //       (4th order, causal) as the host does. Guard on-time, events a minute

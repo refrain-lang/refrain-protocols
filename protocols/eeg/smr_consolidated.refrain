@@ -2,12 +2,17 @@
 //
 // Up-trains the sensorimotor rhythm with a tone that tracks amplitude the
 // whole time and NO duration criterion. This is `smr_spindle` minus the
-// spindle rule: same band, same envelope, same four guards, same thresholds,
-// same session shape - the reward just does not wait to see whether a burst
-// lasts.
+// spindle rule: same band, same envelope, same thresholds, same session shape
+// - the reward just does not wait to see whether a burst lasts. Since 1.2.0
+// two things differ from `smr_spindle` beyond that: theta MUTES on large
+// excursions instead of pausing credit, and there is an eye-movement guard
+// (see FIVE GUARDS and EYE-MOVEMENT GUARD below).
 //
 // WHAT IT MEASURES, on the real evaluator over the file-I/O replay corpus
-// (n=13 recordings, 4 min each, Rust backend, default controls):
+// (n=13 recordings, 4 min each, Rust backend, default controls). MEASURED AT
+// 1.1.0, NOT RE-MEASURED: 1.2.0 turns the theta guard into a mute and adds the
+// eye-movement guard, both of which change silent, audible and reward time.
+// Every figure in this paragraph describes 1.1.0:
 //
 //       reward_dwell   reward time   reward onsets/min   tone audible
 //          4 ms           59.8%            93.1             37.0%
@@ -34,17 +39,27 @@
 //   length (562 ms measured), so it rejects about half of all bursts by
 //   construction.
 //
-// FOUR GUARDS, TWO BEHAVIOURS, inherited unchanged. Muscle (50-100 Hz) and
-//   high-beta (16-30 Hz) MUTE the tone with a 200 ms release: they are
-//   artifact, so they silence everything. Theta (4-7 Hz) and the 8-12 Hz
-//   shoulder are `kind = "artifact"` inhibits with `action = flag()`: they
-//   pause the reward clock WITHOUT taking the tone away, because they are
-//   state rather than contamination. The full argument for that split, and
-//   for why neither is a term inside the reward conjunction, is in
-//   `smr_spindle.refrain`'s header and in the design doc - not repeated here.
-//   Silent time is 34.3% of the session at every threshold and de-bounce
-//   setting measured: that is the two mutes, and this protocol does not
-//   change it.
+// FIVE GUARDS, THREE BEHAVIOURS (since 1.2.0).
+//   - Muscle (50-100 Hz), high-beta (16-30 Hz) and, since 1.2.0, THETA
+//     (4-7 Hz) MUTE the tone with a 200 ms release. Muscle and high-beta are
+//     artifact, so they silence everything. Theta is set loose - 95th
+//     percentile of the trainee's own last 2 minutes - so it cuts the
+//     feedback only on large theta excursions, the way a theta inhibit is
+//     used when theta is not the target.
+//     Why the change: until 1.1.0 theta was a `flag()` that paused credit,
+//     and measured in a live session it did nothing - tone audible 80% with it
+//     on against 84% off, reward held 64% against 58% - because this
+//     protocol has no duration criterion for a pause to act on. (In
+//     `smr_spindle`, which has a 500 ms criterion, the pause is meaningful and
+//     stays.)
+//   - The 8-12 Hz shoulder is still a `kind = "artifact"` inhibit with
+//     `action = flag()`: it pauses credit WITHOUT taking the tone away.
+//   - The eye-movement guard (below) is also an artifact `flag()`.
+//   Why theta and the shoulder are not terms inside the reward conjunction is
+//   in `smr_spindle.refrain`'s header and the design doc. Silent time was
+//   34.3% of the session at every threshold and de-bounce setting measured
+//   AT 1.1.0, NOT RE-MEASURED (it was the two mutes then; the theta mute adds
+//   to it).
 //
 // ONE SOUND. `audio_chime` is unbound - see the note in `output`. A chime on
 //   `reward.event` would fire 93 times a minute at the default.
@@ -75,6 +90,50 @@
 //     does raise reward. Do not "fix" this. Measured on `smr_spindle`:
 //     raising the displayed rate past its default lowers spindle catch.
 //
+// EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
+//   `eye_guard` and `eye_guard_uv`) - the same self-contained block as
+//   `theta_down.refrain`, same metric, controls and defaults
+//   (tests/test_smr_consolidated.py checks they resolve identically). Its
+//   header has the measured values, including on two real recordings, and
+//   the reasoning; in short: a 1.3-4 Hz rectified, 200 ms-smoothed amplitude
+//   against a FIXED 11 uV limit (for Cz; frontal sites need more), on for
+//   about 0.67 s after a 100 uV / 0.3 s blink, marking those samples
+//   unobservable so the reward's streak freezes.
+//   It uses `flag()`, NOT this file's artifact rule of muting, because a blink
+//   barely reaches the SMR band. Measured on both backends at 1.1.0: a 100 uV,
+//   0.3 s blink moved `smr_envelope` by at most +0.15 / -0.33 uV on ~8 uV and
+//   the tone by at most +0.011 / -0.025 - it does not swell the tone, so the
+//   eye guard has nothing to silence. At 1.2.0 a blink DOES silence the tone,
+//   but through the theta guard: its 4-7 Hz content lifts the theta envelope
+//   far over the 95th percentile, and on both backends a 100 uV, 0.3 s blink
+//   silences the tone from 196 to 992 ms after onset (the theta mute plus its
+//   200 ms release), while the reward loses 0 s. That is consistent with
+//   this file's rule that artifact silences everything. The eye guard's job
+//   here is the credit: it freezes the reward clock through the blink on the
+//   blink's size, whatever the trainee's theta level. It cannot tell a blink
+//   from genuine large slow (delta) activity above the limit, and misses
+//   blinks under it.
+//   NOT USABLE AT FRONTAL SITES AS IT STANDS (measured live). `theta_down` was
+//     run live with the electrode at a frontal midline site (Fz), eyes open,
+//     with the earlier 0.5-4 Hz detector. Over the warm-up and first two
+//     minutes: 1-3 Hz activity 15-45 uV (under 10 uV at Cz on the same
+//     person); the theta envelope read 6.4-9.8 uV against about 4 at Cz; its
+//     correlation with an offline 4-7 Hz envelope fell to 0.48 (0.84 at Cz);
+//     the tone separated low from high real theta only weakly (0.44 vs 0.33;
+//     at Cz 0.76 vs 0.22); the warm-up-seeded threshold landed at 7.7 uV
+//     because eye activity inflated the warm-up; and the eye guard was on
+//     91-100% of the time. So the 11 uV limit is a Cz value, and at frontal
+//     sites with eyes open the theta envelope is dominated by eye activity,
+//     which a flag-only guard cannot keep out of the tone. A future template
+//     must make the limit (and more) site-dependent; this file does not.
+//
+// CHANGES
+//   1.2.0 - theta guard: `flag()` (pause credit) -> `mute(release: 200 ms)`,
+//     `theta_inhibit_rate` default 80 -> 95, so it silences only large theta
+//     excursions. Eye-movement guard added (`eye_guard`, default on;
+//     `eye_guard = "off"` is tested sample for sample against the file
+//     without the guard). The corpus figures above are 1.1.0's.
+//
 // SUPERSEDES `smr.refrain` in intent but NOT by retirement: anyone already
 //   assigned that protocol keeps running what they were assigned. Retiring it
 //   is a separate decision and a `meta.status` change.
@@ -82,11 +141,11 @@
 protocol "smr_consolidated" {
 
   meta {
-    version           = "1.1.0"
+    version           = "1.2.0"
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds"
     title             = "SMR training - continuous feedback"
-    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; theta and the 8-12 Hz band pause credit without taking it away."
+    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions silence it too; the 8-12 Hz band and blinks pause credit without taking it away."
     family            = "smr"
     threshold_style   = "selectable"
     status            = "draft"
@@ -106,6 +165,7 @@ protocol "smr_consolidated" {
       "smr_latency", "reward_dwell",
       "theta_inhibit_rate", "low_inhibit_rate", "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
+      "eye_guard", "eye_guard_uv",
       "smr_threshold_uv",
     ]
   }
@@ -215,7 +275,8 @@ protocol "smr_consolidated" {
   // last-bit rounding in the sigmoid, on the continuous tone value and not on
   // the reward or the gate. Then over the whole twelve-recording corpus on the
   // RUST backend: 27.8% reward time, 6.8% audible, 65.8% silent, 10.7 onsets
-  // per minute, theta muting 19.0% and the low band 14.3% - every figure
+  // per minute, theta muting 19.0% and the low band 14.3% (measured before
+  // 1.2.0, not re-measured) - every figure
   // identical to the Python replay of the `passthrough` version. So the
   // numbers in this header are production-backend numbers, and the metric
   // change moved none of them.
@@ -234,25 +295,53 @@ protocol "smr_consolidated" {
     action    = mute(release: 200 ms)
   }
 
-  // Theta and low-band guards - the two that used to be `below` terms inside
-  // the reward conjunction. `kind = "artifact"` is what makes the move worth
-  // making: it tells the engine these samples are UNOBSERVABLE rather than
-  // failed, so the dwell freezes its streak and its dip counter instead of
-  // resetting them. Without the label a contaminated stretch longer than the
-  // tolerance would reset the streak through the dip path and the move would
-  // buy nothing. Percentile-only in both threshold styles - see the header's
-  // second cost. The `linear(..., slope: 1)` identity is how a guard reads an
-  // existing derive at all; the header says why it is not `passthrough`.
+  // Theta guard (since 1.2.0) - a loose MUTE, arranged exactly like the
+  // high-beta guard above: the same `linear(..., slope: 1)` identity on its
+  // own derive, its own rate control, a 2-minute percentile, no `kind`. At
+  // the default 95 it silences the top ~5% of the trainee's own recent
+  // theta. See the header's FIVE GUARDS for why it is no longer a flag.
   inhibit "theta" {
     metric    = linear("theta_envelope", midpoint: 0 uV, slope: 1)
     threshold = percentile(target_pct: theta_inhibit_rate, window: 2 min)
-    action    = flag()
-    kind      = "artifact"
+    action    = mute(release: 200 ms)
   }
+
+  // Low-band (8-12 Hz) guard - one of the two that used to be `below` terms
+  // inside the reward conjunction. `kind = "artifact"` tells the engine these
+  // samples are UNOBSERVABLE rather than failed, so the dwell freezes its
+  // streak and its dip counter instead of resetting them. Percentile-only in
+  // both threshold styles. The `linear(..., slope: 1)` identity is how a
+  // guard reads an existing derive at all; see above for why not
+  // `passthrough`.
 
   inhibit "low" {
     metric    = linear("low_envelope", midpoint: 0 uV, slope: 1)
     threshold = percentile(target_pct: low_inhibit_rate, window: 2 min)
+    action    = flag()
+    kind      = "artifact"
+  }
+
+  // --- Eye-movement guard (self-contained: this derive, this inhibit and the
+  // `eye_guard` / `eye_guard_uv` controls; see the header) ---
+  // Slow-wave amplitude in uV: band-limit to 1.3-4 Hz (above slow contact
+  // wobble), rectify, then a 200 ms exponential average - fast to rise on a
+  // blink, slow enough to outlast the tail it leaves in the theta envelope.
+  derive "eye_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (1.3 Hz, 4 Hz), order: 2),
+      rectify(),
+      smooth(tau: 200 ms),
+    ]
+  }
+
+  // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
+  // and `flag()` leaves the tone alone (the header says why not `mute` or
+  // `freeze`). A fixed limit, folded on/off inside the `value` argument the
+  // way `artifact_guard` folds its `target_pct`.
+  inhibit "eye" {
+    metric    = linear("eye_level", midpoint: 0 uV, slope: 1)
+    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
     action    = flag()
     kind      = "artifact"
   }
@@ -282,7 +371,8 @@ protocol "smr_consolidated" {
 
   output {
     // ONE SOUND, NOT TWO. `audio_chime` is deliberately UNBOUND. With no
-    // duration criterion the reward is held ~60% of the session, so a chime
+    // duration criterion the reward is held ~60% of the session (measured at
+    // 1.1.0, not re-measured), so a chime
     // on `reward.event` fires 93 TIMES A MINUTE at the 4 ms de-bounce and
     // 37/min even at 250 ms (n=13, measured) - more than one a second, which
     // is a buzzer rather than a reinforcer. Taming it with the de-bounce
@@ -400,8 +490,10 @@ protocol "smr_consolidated" {
     }
 
     // --- Advanced: inhibit rates ---
+    // 95 since 1.2.0 (was 80 as a credit pause): theta now takes the sound
+    // away, so it sits at the rare end of its range, like high-beta.
     theta_inhibit_rate = percent {
-      default      = 80
+      default      = 95
       range        = (50, 95)
       label        = "Theta inhibit rate"
       live_tunable = true
@@ -432,6 +524,19 @@ protocol "smr_consolidated" {
       live_tunable = true
     }
 
+    // --- Advanced: eye-movement guard (see the header) ---
+    eye_guard = mode {
+      choices = ["on", "off"]
+      default = "on"
+      label   = "Eye-movement guard"
+    }
+    // For Cz. Frontal sites need a larger limit.
+    eye_guard_uv = voltage {
+      default      = 11 uV
+      range        = (5 uV, 200 uV)
+      label        = "Eye-movement limit"
+      live_tunable = true
+    }
     // --- Advanced: baseline-mode absolute thresholds (seeded) ---
     smr_threshold_uv = voltage {
       default      = 2.0 uV

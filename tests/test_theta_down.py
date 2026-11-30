@@ -89,9 +89,9 @@ def _run(
     """Push `x` on Cz; return each recorded stream, concatenated, one value per sample.
 
     Chunks are 100 ms, as the recorder pushes, except inside `fine` (start_s,
-    end_s), where they are one sample: inhibit taps are reported once per
-    chunk, so that is where an inhibit is read sample by sample. Outside it an
-    inhibit tap is the chunk's last value repeated. `_state` is the evaluator
+    end_s), where they are one sample: inhibit taps and `muted` are reported
+    once per chunk, so that is where they are read sample by sample. Outside it
+    such a tap is the chunk's last value repeated. `_state` is the evaluator
     state each sample was processed in.
     """
     ev = Evaluator.live(
@@ -114,7 +114,7 @@ def _run(
         for key, v in ev.last_streams().items():
             out.setdefault(key, []).append(np.asarray(v, dtype=float))
         for key, v in ev.last_taps().items():
-            if key.startswith("inhibit/"):
+            if key.startswith("inhibit/") or key == "muted":
                 out.setdefault(key, []).append(np.full(step, float(bool(v))))
         k += step
     streams = {k: np.concatenate(v) for k, v in out.items()}
