@@ -99,11 +99,12 @@
 //     raising the displayed rate past its default lowers spindle catch.
 //
 // GUARD DEBOUNCE (high-beta and theta mutes; control `guard_debounce`,
-//   default 100 ms, range 4-300 ms, resolve-time only). A percentile guard sits at its own
-//   threshold by construction, so on real signal it flickers: measured
-//   through `smr_consolidated` on two BrainBit Flex Cz recordings (host
-//   high-pass and 60 Hz notch applied first, Rust, 20 ms resolution), the
-//   tone was cut dozens of times a minute, mostly for under half a second -
+//   default 100 ms, range 4-300 ms, resolve-time only). A percentile
+//   guard sits at its own threshold by construction, so on real signal it
+//   flickers: measured through `smr_consolidated` on two BrainBit Flex Cz
+//   recordings (host high-pass and 60 Hz notch applied first, Rust, 20 ms
+//   resolution), the tone was cut dozens of times a minute, mostly for
+//   under half a second -
 //   heard as a "scratchy" tone. Each debounced guard's condition must now hold
 //   for `guard_debounce` before its mute cuts the tone, and the cut then
 //   stays unbroken for as long as the condition holds (tested). Tone cuts a
@@ -125,12 +126,43 @@
 //   a named stream, and the Rust core refuses `bandpower` as a derive. The
 //   clean fix is in the engine: an onset-delay (attack) argument on `mute`,
 //   which would debounce every mute without this construction.
+//   WHAT IT DOES TO THE HIGH-BETA GUARD - plainly: at the 100 ms default it
+//   almost never fires on ordinary signal. Only a high-beta excursion that
+//   stays over threshold for longer than the debounce cuts the tone, and on
+//   real signal nearly every crossing is shorter than that. Measured through
+//   the committed files on the same two recordings (Rust, 20 ms, host
+//   high-pass and notch first):
+//
+//       file / figure                         at 100 ms         un-debounced
+//       `inhibit/hbeta` on-time               under 0.5%        4-5%
+//       `inhibit/theta` on-time (smr_cons.)   2-3%              5-6%
+//       tone audible, smr_consolidated        85-86%            73-77% (1.1.0)
+//       tone cuts/min, smr_consolidated       23-27             43-50 (1.1.0)
+//       tone audible, theta_down              90-92%
+//       tone cuts/min, theta_down             15-19
+//       EMG guard on-time                     2% throughout
+//
+//   So most of the reduction in cuts is the high-beta guard being taken out
+//   of play for brief crossings. To judge the setting, on-time against the
+//   debounce on a synthetic chatter signal (pink-ish noise + 14 Hz; the
+//   un-debounced guard fires 5% by construction; Rust and Python identical):
+//
+//       guard_debounce     4 ms    25 ms   50 ms   100 ms   200 ms
+//       high-beta on       5.2%    2.9%    0.9%    0.0%     0.0%
+//       theta on           4.0%    3.4%    2.8%    1.5%     0.5%
+//
+//   Real-recording on-time at debounces below 100 ms is not measured. If a
+//   practitioner wants the high-beta guard to keep catching shorter bursts,
+//   25-50 ms is the range to try; the cost is the chatter this is here to
+//   remove.
 //   What the debounce costs: a genuine artifact passes for the debounce time
 //   before the tone is cut (a jaw clench is audible for its first 100 ms); a
-//   percentile guard no longer fires at a fixed ~5% rate - how often it fires
-//   now depends on how long the excursions last; and each debounced guard has
-//   one extra declared threshold (`threshold/<guard>_guard_t`) that appears in
-//   the taps. Existing tap names are unchanged. At the 4 ms floor (one sample;
+//   percentile guard no longer fires at a fixed ~5% rate - see above; and each
+//   debounced guard has one extra declared threshold
+//   (`threshold/<guard>_guard_t`) that appears in the taps. Existing tap names
+//   are unchanged. The rate controls (`hbeta_inhibit_rate`,
+//   `theta_inhibit_rate`) stay live: a running change moves the declared
+//   guard threshold on both backends (tested). At the 4 ms floor (one sample;
 //   the engine refuses a zero-length hold) the guards are sample for sample
 //   the un-debounced ones (tested).
 //
@@ -184,8 +216,9 @@
 // CHANGES
 //   1.2.0 - theta guard: `flag()` (pause credit) -> `mute(release: 200 ms)`,
 //     `theta_inhibit_rate` default 80 -> 95, so it cuts the tone on the top
-//     ~5% of the trainee's own recent theta (see FIVE GUARDS). High-beta and theta mutes debounced (`guard_debounce`,
-//     100 ms). Eye-movement guard added (`eye_guard`, default on;
+//     ~5% of the trainee's own recent theta (see FIVE GUARDS).
+//     High-beta and theta mutes debounced (`guard_debounce`, 100 ms; see
+//     GUARD DEBOUNCE). Eye-movement guard added (`eye_guard`, default on;
 //     `eye_guard = "off"` is tested sample for sample against the file
 //     without the guard). The corpus figures above are 1.1.0's.
 //

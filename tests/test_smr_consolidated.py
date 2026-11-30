@@ -28,7 +28,8 @@ from refrain.resolver import resolve  # noqa: E402
 
 from test_theta_down import (  # noqa: E402
     BRAINBIT, FS, Q21, WARMUP_S, _backends, _debounce_samples, _longest_run, _run, _signal,
-    _undebounced, _window,
+    _undebounced, _window, assert_long_hbeta_crossing_cuts_and_stays_cut,
+    assert_rate_moves_guard_threshold, assert_short_hbeta_crossing_does_not_cut,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -239,6 +240,47 @@ def test_the_theta_mute_waits_for_the_debounce(backend):
     cut = np.flatnonzero(s["output/audio_gain"] == 0)[0]
     n = _debounce_samples(resolve(refrain.parse_file(str(PATH)), BRAINBIT))
     assert n - 2 <= cut - start <= n + 1, (cut - start, n)
+    # ...and once cut, unbroken while theta stays high (the 4 s segment ends
+    # before the percentile can re-centre, about 6 s).
+    assert (s["output/audio_gain"][cut:] == 0).all()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_theta_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backend):
+    # A 0.4 s, 2.8 uV burst at 5.5 Hz on 1.5 uV theta, against a 3 uV warm-up:
+    # the theta envelope crosses its guard threshold for under the debounce
+    # (measured 92 ms against 100 ms), so the theta mute never fires.
+    at = WARMUP_S + 5.0
+    x = _signal([WARMUP, (10.0, 8.0, 1.5, 0.5)])
+    t = np.arange(len(x)) / FS
+    m = (t >= at) & (t < at + 0.4)
+    x[m] += 2.8 * np.hanning(m.sum()) * np.sin(2 * np.pi * 5.5 * t[m])
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"artifact_guard": "off"})
+    s = _window(_run(ir, x, backend, fine=(at - 0.5, at + 3.0)), at - 0.5, at + 3.0)
+    _, run = _longest_run(s["theta_envelope"] > s["theta_guard_t"])
+    assert 0 < run < _debounce_samples(ir), run
+    assert not s["inhibit/theta"].any()
+    assert not s["inhibit/eye"].any(), "this is a theta test, not a blink"
+    assert (s["output/audio_gain"] > 0).all()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_short_high_beta_crossing_does_not_cut_the_tone(backend):
+    assert_short_hbeta_crossing_does_not_cut(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_long_high_beta_crossing_cuts_after_the_debounce_and_stays_cut(backend):
+    assert_long_hbeta_crossing_cuts_and_stays_cut(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+@pytest.mark.parametrize(
+    "control,threshold",
+    [("hbeta_inhibit_rate", "hbeta_guard_t"), ("theta_inhibit_rate", "theta_guard_t")],
+)
+def test_the_guard_rates_are_live(backend, control, threshold):
+    assert_rate_moves_guard_threshold(backend, PATH, control, threshold)
 
 
 @pytest.mark.parametrize("backend", _backends())

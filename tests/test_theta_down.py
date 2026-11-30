@@ -19,6 +19,7 @@ are its behavioural gates.
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 
 import numpy as np
@@ -29,7 +30,6 @@ from refrain.amp_profile import load_amp_profile  # noqa: E402
 from refrain.eval_ import Evaluator  # noqa: E402
 from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
-import re  # noqa: E402
 
 from test_declared_latency import _chain, _floor_violation, _num  # noqa: E402
 
@@ -394,22 +394,21 @@ HB_BURST_AT = WARMUP_S + 5.0
 
 
 def _hbeta_burst(dur_s: float, uv: float, backend: str, *, src: str | None = None,
-                 settings: dict | None = None) -> dict:
+                 settings: dict | None = None, path: Path = PATH) -> dict:
     """A Hann-windowed 25 Hz burst on a steady 1.5 uV high-beta background."""
     x = _signal([WARMUP, (10.0, 5.0, 1.5, 1.5)])
     t = np.arange(len(x)) / FS
     m = (t >= HB_BURST_AT) & (t < HB_BURST_AT + dur_s)
     x[m] += uv * np.hanning(m.sum()) * np.sin(2 * np.pi * 25.0 * t[m])
-    ast = refrain.parse(src) if src is not None else refrain.parse_file(str(PATH))
+    ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
     ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"}, settings=settings)
     s = _run(ir, x, backend, fine=(HB_BURST_AT - 0.5, HB_BURST_AT + 3.0))
     s["_debounce"] = _debounce_samples(ir)
     return s
 
 
-@pytest.mark.parametrize("backend", _backends())
-def test_a_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backend):
-    s = _hbeta_burst(0.2, 0.5, backend)
+def assert_short_hbeta_crossing_does_not_cut(backend: str, path: Path) -> None:
+    s = _hbeta_burst(0.2, 0.5, backend, path=path)
     w = _window(s, HB_BURST_AT - 0.5, HB_BURST_AT + 3.0)
     _, run = _longest_run(w["high_beta_envelope"] > w["hbeta_guard_t"])
     assert 0 < run < s["_debounce"], f"crossing {run} samples - not a sub-debounce crossing"
@@ -417,9 +416,8 @@ def test_a_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backend):
     assert (w["output/audio_gain"] > 0).all(), "a sub-debounce crossing cut the tone"
 
 
-@pytest.mark.parametrize("backend", _backends())
-def test_a_longer_crossing_cuts_after_the_debounce_and_stays_cut(backend):
-    s = _hbeta_burst(1.0, 10.0, backend)
+def assert_long_hbeta_crossing_cuts_and_stays_cut(backend: str, path: Path) -> None:
+    s = _hbeta_burst(1.0, 10.0, backend, path=path)
     w = _window(s, HB_BURST_AT - 0.5, HB_BURST_AT + 3.0)
     start, run = _longest_run(w["high_beta_envelope"] > w["hbeta_guard_t"])
     assert run > 3 * s["_debounce"], run
@@ -429,6 +427,50 @@ def test_a_longer_crossing_cuts_after_the_debounce_and_stays_cut(backend):
     assert s["_debounce"] - 2 <= delay <= s["_debounce"] + 1, delay
     # ...and the cut is unbroken from there to the end of the crossing.
     assert (w["output/audio_gain"][cut[0]: start + run] == 0).all()
+
+
+def assert_rate_moves_guard_threshold(backend: str, path: Path, control: str, threshold: str):
+    """A live change to a guard's rate control moves its declared threshold.
+
+    The percentile moved from the inhibit into a `threshold` block when the
+    guard was debounced; the rate control is still `live_tunable = true`, so
+    a host's `set_control` must still reach it.
+    """
+    ir = resolve(refrain.parse_file(str(path)), BRAINBIT, bindings={"artifact_guard": "off"})
+    x = _signal([(60.0, 5.0, 3.0, 1.5)], seed=4)
+    x += np.random.default_rng(1).normal(0.0, 2.0, len(x))
+    X = np.zeros((len(x), len(CHANS)))
+    X[:, SITE] = x
+
+    def final(change: bool) -> float:
+        ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=CHANS,
+                            backend=backend, record_streams=True)
+        ev.start(skip_warmup=True)
+        for k in range(0, len(x), CHUNK):
+            if change and k == 40 * FS:
+                ev.set_control(control, 50.0)
+            ev.step_chunk(X[k: k + CHUNK])
+        return float(ev.last_streams()[threshold][-1])
+
+    # Same input, with and without the change: lowering the rate from 95 to
+    # 50 must lower the guard threshold (a median sits below a 95th percentile).
+    unchanged, changed = final(False), final(True)
+    assert changed < unchanged - 0.1, (control, unchanged, changed)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backend):
+    assert_short_hbeta_crossing_does_not_cut(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_longer_crossing_cuts_after_the_debounce_and_stays_cut(backend):
+    assert_long_hbeta_crossing_cuts_and_stays_cut(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_the_high_beta_rate_is_live(backend):
+    assert_rate_moves_guard_threshold(backend, PATH, "hbeta_inhibit_rate", "hbeta_guard_t")
 
 
 @pytest.mark.parametrize("backend", _backends())
