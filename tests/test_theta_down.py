@@ -29,6 +29,7 @@ from refrain.amp_profile import load_amp_profile  # noqa: E402
 from refrain.eval_ import Evaluator  # noqa: E402
 from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
+import re  # noqa: E402
 
 from test_declared_latency import _chain, _floor_violation, _num  # noqa: E402
 
@@ -331,3 +332,114 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
 def test_eye_guard_off_never_fires(backend):
     s = _window(_blink(100.0, backend, "off"), *BLINK_WINDOW)
     assert not s["inhibit/eye"].any()
+
+
+# --------------------------------------------------------------------------
+# guard debounce (shared helpers; smr_consolidated's tests use them too)
+# --------------------------------------------------------------------------
+_GUARD = re.compile(
+    r'  threshold "(\w+)_guard_t" \{\n'
+    r'    signal = "(\w+)"\n'
+    r'    type   = (percentile\([^\n]*\))\n'
+    r'  \}\n'
+    r'  inhibit "\1" \{\n'
+    r'    metric    = hold_for\(condition: above\("\2", "\1_guard_t"\), duration: guard_debounce\)\n'
+    r'    threshold = absolute\(value: 0\.5\)\n'
+    r'    action    = (mute\([^\n]*\))\n'
+    r'  \}'
+)
+
+
+def _undebounced(src: str) -> str:
+    """The pre-debounce arrangement of every debounced guard in `src`.
+
+    Each `threshold "<g>_guard_t"` + `inhibit "<g>" { metric = hold_for(...) }`
+    pair becomes the inhibit it replaced: `linear(<envelope>)` against the
+    same percentile, same action.
+    """
+    out, n = _GUARD.subn(
+        lambda m: (
+            f'  inhibit "{m.group(1)}" {{\n'
+            f'    metric    = linear("{m.group(2)}", midpoint: 0 uV, slope: 1)\n'
+            f'    threshold = {m.group(3)}\n'
+            f'    action    = {m.group(4)}\n'
+            f'  }}'
+        ),
+        src,
+    )
+    assert n >= 1, "no debounced guard found"
+    return out
+
+
+def _debounce_samples(ir) -> int:
+    ms = _num(ir_to_json_obj(ir)["controls"]["guard_debounce"]["default"])
+    return int(round(ms / 1000.0 * FS))
+
+
+def _longest_run(mask: np.ndarray) -> tuple[int, int]:
+    """(start index, length) of the longest True run."""
+    best = (0, 0)
+    start = None
+    for i, v in enumerate(np.r_[mask, False]):
+        if v and start is None:
+            start = i
+        elif not v and start is not None:
+            if i - start > best[1]:
+                best = (start, i - start)
+            start = None
+    return best
+
+
+HB_BURST_AT = WARMUP_S + 5.0
+
+
+def _hbeta_burst(dur_s: float, uv: float, backend: str, *, src: str | None = None,
+                 settings: dict | None = None) -> dict:
+    """A Hann-windowed 25 Hz burst on a steady 1.5 uV high-beta background."""
+    x = _signal([WARMUP, (10.0, 5.0, 1.5, 1.5)])
+    t = np.arange(len(x)) / FS
+    m = (t >= HB_BURST_AT) & (t < HB_BURST_AT + dur_s)
+    x[m] += uv * np.hanning(m.sum()) * np.sin(2 * np.pi * 25.0 * t[m])
+    ast = refrain.parse(src) if src is not None else refrain.parse_file(str(PATH))
+    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"}, settings=settings)
+    s = _run(ir, x, backend, fine=(HB_BURST_AT - 0.5, HB_BURST_AT + 3.0))
+    s["_debounce"] = _debounce_samples(ir)
+    return s
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backend):
+    s = _hbeta_burst(0.2, 0.5, backend)
+    w = _window(s, HB_BURST_AT - 0.5, HB_BURST_AT + 3.0)
+    _, run = _longest_run(w["high_beta_envelope"] > w["hbeta_guard_t"])
+    assert 0 < run < s["_debounce"], f"crossing {run} samples - not a sub-debounce crossing"
+    assert not w["inhibit/hbeta"].any()
+    assert (w["output/audio_gain"] > 0).all(), "a sub-debounce crossing cut the tone"
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_longer_crossing_cuts_after_the_debounce_and_stays_cut(backend):
+    s = _hbeta_burst(1.0, 10.0, backend)
+    w = _window(s, HB_BURST_AT - 0.5, HB_BURST_AT + 3.0)
+    start, run = _longest_run(w["high_beta_envelope"] > w["hbeta_guard_t"])
+    assert run > 3 * s["_debounce"], run
+    cut = np.flatnonzero(w["output/audio_gain"] == 0)
+    delay = cut[0] - start
+    # The hold is true on the debounce's last sample: one sample either side.
+    assert s["_debounce"] - 2 <= delay <= s["_debounce"] + 1, delay
+    # ...and the cut is unbroken from there to the end of the crossing.
+    assert (w["output/audio_gain"][cut[0]: start + run] == 0).all()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_minimum_debounce_is_the_undebounced_guard(backend):
+    # At the 4 ms floor (one sample) the debounced guard is the guard it
+    # replaced: every stream and tap, sample for sample, on a short and a
+    # long burst.
+    for dur, uv in ((0.2, 0.5), (1.0, 10.0)):
+        a = _hbeta_burst(dur, uv, backend, settings={"guard_debounce": 0.004})
+        b = _hbeta_burst(dur, uv, backend, src=_undebounced(PATH.read_text()))
+        shared = (set(a) & set(b)) - {"_state", "_debounce"}
+        assert {"output/audio_gain", "inhibit/hbeta", "muted"} <= shared
+        for key in sorted(shared):
+            np.testing.assert_array_equal(a[key], b[key], err_msg=f"{key} ({dur} s)")

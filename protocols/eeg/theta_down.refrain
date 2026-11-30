@@ -60,6 +60,42 @@
 //   (coherence-recorder PR 297). `requires.coupling = "ac"` declares the
 //   need; it does not enforce it.
 //
+// GUARD DEBOUNCE (the high-beta mute; control `guard_debounce`,
+//   default 100 ms, range 4-300 ms, resolve-time only). A percentile guard sits at its own
+//   threshold by construction, so on real signal it flickers: measured
+//   through `smr_consolidated` on two BrainBit Flex Cz recordings (host
+//   high-pass and 60 Hz notch applied first, Rust, 20 ms resolution), the
+//   tone was cut dozens of times a minute, mostly for under half a second -
+//   heard as a "scratchy" tone. The high-beta guard's condition must now hold
+//   for `guard_debounce` before its mute cuts the tone, and the cut then
+//   stays unbroken for as long as the condition holds (tested). Tone cuts a
+//   minute / silent time:
+//
+//       variant                                       rec 1        rec 2
+//       theta as flag (1.1.0 behaviour)              43 / 23%     55 / 30%
+//         same, EMG guard off                        35 / 17%     44 / 22%
+//         same, high-beta debounce 100 ms            15 /  8%     26 / 13%
+//         same, high-beta debounce 200 ms            12 /  6%     24 / 12%
+//       theta mute (1.2.0), no debounce              48 / 30%     61 / 37%
+//         debounce 100 ms, high-beta + theta         23 / 14%     34 / 18%
+//         debounce 200 ms, high-beta + theta         18 / 10%     27 / 14%
+//         debounce 200 ms, EMG guard off              8 /  4%      5 /  3%
+//
+//   The high-beta mute was the main source; the EMG guard is now the LARGEST
+//   REMAINING SOURCE OF BRIEF CUTS. It is not debounced because it cannot be:
+//   its metric is `bandpower(...)`, which `hold_for(above(...))` would need as
+//   a named stream, and the Rust core refuses `bandpower` as a derive. The
+//   clean fix is in the engine: an onset-delay (attack) argument on `mute`,
+//   which would debounce every mute without this construction.
+//   What the debounce costs: a genuine artifact passes for the debounce time
+//   before the tone is cut (a jaw clench is audible for its first 100 ms); a
+//   percentile guard no longer fires at a fixed ~5% rate - how often it fires
+//   now depends on how long the excursions last; and each debounced guard has
+//   one extra declared threshold (`threshold/<guard>_guard_t`) that appears in
+//   the taps. Existing tap names are unchanged. At the 4 ms floor (one sample;
+//   the engine refuses a zero-length hold) the guards are sample for sample
+//   the un-debounced ones (tested).
+//
 // EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
 //   `eye_guard` and `eye_guard_uv`; one self-contained block, written to be
 //   lifted into other protocols). A blink is a 50-200 uV slow transient with
@@ -192,6 +228,7 @@ protocol "theta_down" {
       "theta_latency", "reward_dwell",
       "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
+      "guard_debounce",
       "eye_guard", "eye_guard_uv",
       "theta_threshold_uv",
     ]
@@ -236,8 +273,9 @@ protocol "theta_down" {
   }
 
   // EMG and high-beta guards, as `smr_consolidated` has them: artifact
-  // silences the tone. See that file for the on/off fold and for why the
-  // high-beta metric is `linear(..., slope: 1)` and not `passthrough`.
+  // silences the tone. See that file for the EMG on/off fold. The high-beta
+  // guard is a DEBOUNCED MUTE (see GUARD DEBOUNCE in the header): its
+  // percentile lives in a declared threshold so the `hold_for` can name it.
   inhibit "emg" {
     metric    = bandpower(input: "raw", band: (50 Hz, 100 Hz), window: 100 ms)
     threshold = percentile(
@@ -247,9 +285,13 @@ protocol "theta_down" {
     action    = mute(release: 200 ms)
   }
 
+  threshold "hbeta_guard_t" {
+    signal = "high_beta_envelope"
+    type   = percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+  }
   inhibit "hbeta" {
-    metric    = linear("high_beta_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+    metric    = hold_for(condition: above("high_beta_envelope", "hbeta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
     action    = mute(release: 200 ms)
   }
 
@@ -381,6 +423,17 @@ protocol "theta_down" {
       label        = "Artifact guard strictness"
       live_tunable = true
     }
+    // --- Advanced: guard debounce (resolve-time only; see GUARD DEBOUNCE) ---
+    // How long a high-beta or theta excursion must last before its mute cuts
+    // the tone. 4 ms (one sample at 250 Hz) is the floor: the engine refuses a
+    // zero-length hold, and one sample reproduces the un-debounced guards.
+    guard_debounce = duration {
+      default      = 100 ms
+      range        = (4 ms, 300 ms)
+      label        = "Guard debounce"
+      live_tunable = false
+    }
+
     // --- Advanced: eye-movement guard (see the header) ---
     eye_guard = mode {
       choices = ["on", "off"]

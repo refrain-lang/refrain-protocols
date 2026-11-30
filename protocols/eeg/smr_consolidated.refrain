@@ -45,13 +45,15 @@
 //     artifact, so they silence everything. Theta is set loose - 95th
 //     percentile of the trainee's own last 2 minutes - the way a theta
 //     inhibit is used when theta is not the target. Two things a percentile
-//     does that "only on large excursions" would hide: it fires at its own
-//     rate whatever the signal (on stationary theta, about 5% of samples plus
-//     each 200 ms release), and it RE-CENTRES - truly sustained high theta
-//     un-mutes after about 6 s (5% of the 2-minute window) and the tone comes
-//     back while theta is still high. It cuts short excursions, not states.
-//     A blink is such an excursion: its 4-7 Hz content trips this mute (see
-//     EYE-MOVEMENT GUARD).
+//     does that "only on large excursions" would hide: its threshold is
+//     crossed at its own rate whatever the signal (on stationary theta, about
+//     5% of samples), and it RE-CENTRES - truly sustained high theta un-mutes
+//     after about 6 s (5% of the 2-minute window) and the tone comes back
+//     while theta is still high. It cuts excursions, not states. The
+//     high-beta and theta mutes are DEBOUNCED (see GUARD DEBOUNCE): a crossing
+//     must last `guard_debounce` before it cuts the tone, so the brief ones
+//     no longer do. A blink is a long enough excursion: its 4-7 Hz content
+//     trips this mute (see EYE-MOVEMENT GUARD).
 //     Why the change: until 1.1.0 theta was a `flag()` that paused credit,
 //     and measured in a live session it did nothing - tone audible 80% with it
 //     on against 84% off, reward held 64% against 58% - because this
@@ -96,6 +98,42 @@
 //     does raise reward. Do not "fix" this. Measured on `smr_spindle`:
 //     raising the displayed rate past its default lowers spindle catch.
 //
+// GUARD DEBOUNCE (high-beta and theta mutes; control `guard_debounce`,
+//   default 100 ms, range 4-300 ms, resolve-time only). A percentile guard sits at its own
+//   threshold by construction, so on real signal it flickers: measured
+//   through `smr_consolidated` on two BrainBit Flex Cz recordings (host
+//   high-pass and 60 Hz notch applied first, Rust, 20 ms resolution), the
+//   tone was cut dozens of times a minute, mostly for under half a second -
+//   heard as a "scratchy" tone. Each debounced guard's condition must now hold
+//   for `guard_debounce` before its mute cuts the tone, and the cut then
+//   stays unbroken for as long as the condition holds (tested). Tone cuts a
+//   minute / silent time:
+//
+//       variant                                       rec 1        rec 2
+//       theta as flag (1.1.0 behaviour)              43 / 23%     55 / 30%
+//         same, EMG guard off                        35 / 17%     44 / 22%
+//         same, high-beta debounce 100 ms            15 /  8%     26 / 13%
+//         same, high-beta debounce 200 ms            12 /  6%     24 / 12%
+//       theta mute (1.2.0), no debounce              48 / 30%     61 / 37%
+//         debounce 100 ms, high-beta + theta         23 / 14%     34 / 18%
+//         debounce 200 ms, high-beta + theta         18 / 10%     27 / 14%
+//         debounce 200 ms, EMG guard off              8 /  4%      5 /  3%
+//
+//   The high-beta mute was the main source; the EMG guard is now the LARGEST
+//   REMAINING SOURCE OF BRIEF CUTS. It is not debounced because it cannot be:
+//   its metric is `bandpower(...)`, which `hold_for(above(...))` would need as
+//   a named stream, and the Rust core refuses `bandpower` as a derive. The
+//   clean fix is in the engine: an onset-delay (attack) argument on `mute`,
+//   which would debounce every mute without this construction.
+//   What the debounce costs: a genuine artifact passes for the debounce time
+//   before the tone is cut (a jaw clench is audible for its first 100 ms); a
+//   percentile guard no longer fires at a fixed ~5% rate - how often it fires
+//   now depends on how long the excursions last; and each debounced guard has
+//   one extra declared threshold (`threshold/<guard>_guard_t`) that appears in
+//   the taps. Existing tap names are unchanged. At the 4 ms floor (one sample;
+//   the engine refuses a zero-length hold) the guards are sample for sample
+//   the un-debounced ones (tested).
+//
 // EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
 //   `eye_guard` and `eye_guard_uv`) - the same self-contained block as
 //   `theta_down.refrain`, same metric, controls and defaults
@@ -112,7 +150,8 @@
 //   eye guard has nothing to silence. At 1.2.0 a blink DOES silence the tone,
 //   but through the theta guard: its 4-7 Hz content lifts the theta envelope
 //   far over the 95th percentile, and on both backends a 100 uV, 0.3 s blink
-//   silences the tone from 196 to 992 ms after onset (the theta mute plus its
+//   silences the tone from 292 to 992 ms after onset (the theta crossing
+//   starts at 196 ms; the 100 ms guard debounce, then the theta mute plus its
 //   200 ms release), while the reward loses 0 s. That is consistent with
 //   this file's rule that artifact silences everything (tested).
 //   WHAT THE EYE GUARD ADDS HERE IS LITTLE. It marks blink samples
@@ -144,8 +183,9 @@
 //
 // CHANGES
 //   1.2.0 - theta guard: `flag()` (pause credit) -> `mute(release: 200 ms)`,
-//     `theta_inhibit_rate` default 80 -> 95, so it silences only large theta
-//     excursions. Eye-movement guard added (`eye_guard`, default on;
+//     `theta_inhibit_rate` default 80 -> 95, so it cuts the tone on the top
+//     ~5% of the trainee's own recent theta (see FIVE GUARDS). High-beta and theta mutes debounced (`guard_debounce`,
+//     100 ms). Eye-movement guard added (`eye_guard`, default on;
 //     `eye_guard = "off"` is tested sample for sample against the file
 //     without the guard). The corpus figures above are 1.1.0's.
 //
@@ -180,6 +220,7 @@ protocol "smr_consolidated" {
       "smr_latency", "reward_dwell",
       "theta_inhibit_rate", "low_inhibit_rate", "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
+      "guard_debounce",
       "eye_guard", "eye_guard_uv",
       "smr_threshold_uv",
     ]
@@ -260,64 +301,30 @@ protocol "smr_consolidated" {
     action    = mute(release: 200 ms)
   }
 
-  // High-beta guard - mutes the output rather than gating the reward (see
-  // header). The threshold must be a literal constructor call; its own rate
-  // control keeps it independent of the theta and low-band vetoes.
-  //
-  // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
-  // inhibit's metric must be a primitive call, so a guard that watches an
-  // existing derive needs some primitive to carry it through - reading the
-  // declared-latency envelope rather than adding a second bandpower stage with
-  // its own unchosen delay. This file used `passthrough(input: ...)` and called
-  // it refrain's documented form for that. BOTH HALVES OF THAT WERE WRONG.
-  // `PassthroughImpl`'s own docstring calls it a "first-class identity
-  // MONTAGE" that "requires exactly one source channel" - it is the sanctioned
-  // replacement for the `referential(reference: "device")` workaround, not a
-  // compute node. And `refrain-core` never implemented it as one: its compute
-  // dispatch ends `other => panic!("PoC: unsupported compute primitive")`, and
-  // `passthrough` appears in that crate only as a montage. The Python resolver
-  // accepts it because it checks only that the metric IS a call.
-  // So the protocol ran on the Python reference backend and FAILED TO START on
-  // the Rust one - and the recorder resolves its default `auto` to Rust
-  // whenever the wheel is importable, which it is, so this protocol could not
-  // have run a session. Measured: 46 of the 47 protocols in this library build
-  // and step on both backends; this was the one that did not.
-  // `linear(x, midpoint, slope)` is an affine map, so slope 1 about 0 is the
-  // identity, and Rust implements it. Verified bit-identical, not assumed. On
-  // one recording, same chunking: `reward.event.holds` and `muted` hash
-  // identical between the two metrics on Python AND between Python and Rust
-  // with this metric, while `output/audio_gain` differs by at most 8.3e-15 -
-  // last-bit rounding in the sigmoid, on the continuous tone value and not on
-  // the reward or the gate. Then over the whole twelve-recording corpus on the
-  // RUST backend: 27.8% reward time, 6.8% audible, 65.8% silent, 10.7 onsets
-  // per minute, theta muting 19.0% and the low band 14.3% (measured before
-  // 1.2.0, not re-measured) - every figure
-  // identical to the Python replay of the `passthrough` version. So the
-  // numbers in this header are production-backend numbers, and the metric
-  // change moved none of them.
-  // The proper fix is upstream - either implement `passthrough` as a compute
-  // primitive in refrain-core, or give the language a way for an inhibit to
-  // name a derive directly. Revert this to whichever lands.
-  // The idiom still costs the editor: a wrapped derive is the one shape here
-  // that catalog v1's matcher cannot read (see tests/test_corpus_roundtrip.py's
-  // KNOWN_GAPS entry), and that is unchanged by which primitive wraps it.
-  // 95 is the loosest the rate control allows, on purpose: this is the guard
-  // that takes the SOUND away, and a percentile decides how often it fires
-  // regardless of the signal. See the header.
+  // High-beta and theta guards: DEBOUNCED MUTES (see GUARD DEBOUNCE in the
+  // header). Each guard's percentile lives in a declared threshold so the
+  // `hold_for` can name it; the mute cuts the tone only once the envelope
+  // has been over that threshold for `guard_debounce`, and stays cut while it
+  // remains over. `absolute(value: 0.5)` reads the hold's true/false. Rates:
+  // 95, the loosest each range allows - these guards take the SOUND away.
+  // Theta is a mute since 1.2.0 (see FIVE GUARDS for why it is not a flag).
+  threshold "hbeta_guard_t" {
+    signal = "high_beta_envelope"
+    type   = percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+  }
   inhibit "hbeta" {
-    metric    = linear("high_beta_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+    metric    = hold_for(condition: above("high_beta_envelope", "hbeta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
     action    = mute(release: 200 ms)
   }
 
-  // Theta guard (since 1.2.0) - a loose MUTE, arranged exactly like the
-  // high-beta guard above: the same `linear(..., slope: 1)` identity on its
-  // own derive, its own rate control, a 2-minute percentile, no `kind`. At
-  // the default 95 it silences the top ~5% of the trainee's own recent
-  // theta. See the header's FIVE GUARDS for why it is no longer a flag.
+  threshold "theta_guard_t" {
+    signal = "theta_envelope"
+    type   = percentile(target_pct: theta_inhibit_rate, window: 2 min)
+  }
   inhibit "theta" {
-    metric    = linear("theta_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: theta_inhibit_rate, window: 2 min)
+    metric    = hold_for(condition: above("theta_envelope", "theta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
     action    = mute(release: 200 ms)
   }
 
@@ -325,9 +332,18 @@ protocol "smr_consolidated" {
   // inside the reward conjunction. `kind = "artifact"` tells the engine these
   // samples are UNOBSERVABLE rather than failed, so the dwell freezes its
   // streak and its dip counter instead of resetting them. Percentile-only in
-  // both threshold styles. The `linear(..., slope: 1)` identity is how a
-  // guard reads an existing derive at all; see above for why not
-  // `passthrough`.
+  // both threshold styles.
+  // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
+  // inhibit's metric must be a primitive call, so a guard that reads an
+  // existing derive directly needs some primitive to carry it. This file
+  // once used `passthrough(input: ...)`: the Python resolver accepts it, but
+  // it is an identity MONTAGE, not a compute node, and refrain-core panics on
+  // it ("PoC: unsupported compute primitive"), so the protocol could not
+  // start on the Rust backend a recorder session runs. `linear` with slope 1
+  // about 0 is the identity, Rust implements it, and the swap was verified
+  // bit-identical on the replay corpus. The same idiom carried the high-beta
+  // (and theta) guards until their debounce moved them onto `hold_for`. It
+  // costs the editor (see tests/test_corpus_roundtrip.py's KNOWN_GAPS).
 
   inhibit "low" {
     metric    = linear("low_envelope", midpoint: 0 uV, slope: 1)
@@ -537,6 +553,17 @@ protocol "smr_consolidated" {
       range        = (50, 99)
       label        = "Artifact guard strictness"
       live_tunable = true
+    }
+
+    // --- Advanced: guard debounce (resolve-time only; see GUARD DEBOUNCE) ---
+    // How long a high-beta or theta excursion must last before its mute cuts
+    // the tone. 4 ms (one sample at 250 Hz) is the floor: the engine refuses a
+    // zero-length hold, and one sample reproduces the un-debounced guards.
+    guard_debounce = duration {
+      default      = 100 ms
+      range        = (4 ms, 300 ms)
+      label        = "Guard debounce"
+      live_tunable = false
     }
 
     // --- Advanced: eye-movement guard (see the header) ---

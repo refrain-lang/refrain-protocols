@@ -27,7 +27,8 @@ from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
 
 from test_theta_down import (  # noqa: E402
-    BRAINBIT, FS, Q21, WARMUP_S, _backends, _run, _signal, _window,
+    BRAINBIT, FS, Q21, WARMUP_S, _backends, _debounce_samples, _longest_run, _run, _signal,
+    _undebounced, _window,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -164,10 +165,12 @@ def test_the_eye_guard_barely_changes_the_reward_at_the_default_debounce(backend
 @pytest.mark.parametrize("backend", _backends())
 def test_a_large_blink_silences_the_tone_through_the_theta_mute(backend):
     # Since 1.2.0: the blink's 4-7 Hz content lifts the theta envelope over
-    # its 95th percentile, so the theta mute cuts the tone (measured 196-992 ms
-    # after onset), then it comes back. The reward is not cut.
+    # its 95th percentile, so the theta mute cuts the tone, then it comes back.
+    # Measured 292-992 ms after onset: the theta crossing starts at 196 ms and
+    # the 100 ms guard debounce holds the cut off until 292 ms (196-992 ms
+    # before the debounce). The reward is not cut.
     s = _blink(100.0, backend)
-    during = _window(s, BLINK_AT + 0.25, BLINK_AT + 0.95)
+    during = _window(s, BLINK_AT + 0.35, BLINK_AT + 0.95)
     after = _window(s, BLINK_AT + 1.2, BLINK_AT + 2.0)
     assert (during["inhibit/theta"] > 0.5).any()
     assert (during["output/audio_gain"] == 0).mean() >= 0.95
@@ -227,3 +230,37 @@ def test_eye_guard_off_is_the_file_without_the_guard(backend):
     for key in sorted(shared):
         np.testing.assert_array_equal(off[key], without[key], err_msg=key)
     assert off["_state"] == without["_state"]
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_the_theta_mute_waits_for_the_debounce(backend):
+    s = _window(_theta_run(12.0, backend), WARMUP_S, WARMUP_S + 4.0)
+    start, _ = _longest_run(s["theta_envelope"] > s["theta_guard_t"])
+    cut = np.flatnonzero(s["output/audio_gain"] == 0)[0]
+    n = _debounce_samples(resolve(refrain.parse_file(str(PATH)), BRAINBIT))
+    assert n - 2 <= cut - start <= n + 1, (cut - start, n)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_minimum_debounce_is_the_undebounced_file(backend):
+    # Both guards at the 4 ms floor reproduce the pre-debounce arrangement,
+    # sample for sample, through a theta step and through a blink.
+    undeb = _undebounced(PATH.read_text())
+    assert "metric    = hold_for(" not in undeb
+    for theta_uv, blink_uv in ((12.0, 0.0), (1.5, 100.0)):
+        def run(src, settings):
+            x = _signal([WARMUP, (20.0, 8.0, theta_uv, 0.5)])
+            if blink_uv:
+                n = int(0.3 * FS)
+                at = int(BLINK_AT * FS)
+                x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
+            ast = refrain.parse(src)
+            ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"}, settings=settings)
+            return _run(ir, x, backend, fine=BLINK_WINDOW)
+
+        a = run(PATH.read_text(), {"guard_debounce": 0.004})
+        b = run(undeb, None)
+        shared = (set(a) & set(b)) - {"_state"}
+        assert {"output/audio_gain", "inhibit/theta", "inhibit/hbeta", "muted"} <= shared
+        for key in sorted(shared):
+            np.testing.assert_array_equal(a[key], b[key], err_msg=f"{key} theta={theta_uv}")
