@@ -278,6 +278,20 @@ def test_eye_guard_fires_on_a_blink_and_not_on_clean_signal(backend):
 
 
 @pytest.mark.parametrize("backend", _backends())
+def test_slow_contact_wobble_does_not_fire_the_guard(backend):
+    # A poorly settled contact leaves tens of uV of slow wobble between the
+    # host's 0.5 Hz high-pass and about 1.5 Hz. It is not an eye event, and on
+    # real recordings it is what kept a 0.5 Hz-edged guard on for a third of
+    # the session. 25 uV at 0.8 Hz, through the whole run.
+    x = _signal([WARMUP, CLEAN_RUN])
+    t = np.arange(len(x)) / FS
+    run = t >= WARMUP_S
+    x[run] += 25.0 * np.sin(2 * np.pi * 0.8 * t[run])
+    s = _run(_ir(artifact_guard="off"), x, backend, fine=(WARMUP_S, WARMUP_S + 5.0))
+    assert not _window(s, WARMUP_S, WARMUP_S + 20.0)["inhibit/eye"].any()
+
+
+@pytest.mark.parametrize("backend", _backends())
 def test_eye_guard_covers_the_theta_tail(backend):
     s = _after_onset(_blink(100.0, backend), 2.0)
     theta_high = s["theta_envelope"] > s["theta_t"]

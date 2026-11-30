@@ -80,10 +80,16 @@
 //   on-time plus a release). Holding the tone through a blink needs an engine
 //   feature; this protocol only keeps the blink from being scored.
 //   Values a template will need (authored signals, both backends, Cz,
-//   250 Hz):
-//     - metric: `bandpass(0.5-4 Hz, order 2) -> rectify -> smooth(tau 300 ms)`,
-//       in uV. Delta-band, so it reads the blink and not theta itself:
-//       sustained 15 uV theta reads 4.2 uV; clean signal under 1 uV.
+//   250 Hz, unless marked REAL):
+//     - metric: `bandpass(1.3-4 Hz, order 2) -> rectify -> smooth(tau 200 ms)`,
+//       in uV. Sustained 15 uV theta reads 3.4 uV; 25 uV of 0.8 Hz wobble
+//       reads 4.8 uV; clean signal under 1 uV.
+//       The 1.3 Hz low edge is the fix for slow contact wobble: on a poorly
+//       settled contact tens of uV remain between the host's 0.5 Hz high-pass
+//       and about 1.5 Hz, and a 0.5 Hz edge read that as eye movement (see
+//       REAL below). The 200 ms time constant is the longest that still lets
+//       the guard rise before the theta envelope does; longer is worse, not
+//       better (slower onset costs more than the longer tail gains).
 //       Rectify-and-smooth rather than `band_envelope`: the guard has to rise
 //       before the theta envelope does and fall after it, and a declared-
 //       latency envelope's symmetric response cannot do both at a limit that
@@ -93,17 +99,31 @@
 //     - limit: `eye_guard_uv` default 11 uV, a FIXED value, not a percentile
 //       (a percentile flags the top few percent of moments in someone who
 //       never blinks). Chosen at the geometric middle of the two cases it
-//       must separate here: a 30 uV, 0.3 s bump peaks at 8.8 uV (must not
-//       fire), and a 100 uV blink stays at or above 14.5 uV for as long as it
-//       holds theta over this file's threshold (must fire throughout) - about
-//       1.25x and 1.3x margin.
-//     - hold: after a 100 uV / 0.3 s blink the guard is on from 184 ms to
-//       944 ms after onset (about 0.76 s), covering the 196-796 ms the theta
-//       envelope sits over threshold.
+//       must separate here: a 30 uV, 0.3 s bump peaks at 9.2 uV (must not
+//       fire), and a 100 uV blink stays at or above 11.6 uV (10th percentile
+//       13.2 uV) for as long as it holds theta over this file's threshold
+//       (must fire throughout) - about 1.2x margin either way. Thin: a real
+//       blink shaped differently from the authored one may fall outside it.
+//     - hold: after a 100 uV / 0.3 s blink the guard is on from 192 ms to
+//       864 ms after onset (about 0.67 s), covering all of the 196-796 ms the
+//       theta envelope sits over threshold.
 //     - the limit is FOR Cz. Frontal sites see blinks several times larger,
 //       and an 11 uV limit would fire there constantly; raise it per site.
-//     - firing rate on real recordings: not yet measured.
-//   What it does not catch: slow drifts below 0.5 Hz (filtered out), and eye
+//     - REAL: replayed through the Rust engine on two BrainBit Flex Cz
+//       recordings (6.3 and 17.5 min), each high-passed first at 0.5 Hz
+//       (4th order, causal) as the host does. Guard on-time, events a minute
+//       and longest event:
+//
+//         detector                        rec 1               rec 2
+//         0.5-4 Hz, 300 ms (before)   35.9%, 20.3/min,    19.2%, 20.3/min,
+//                                      longest 16.9 s      longest 10.5 s
+//         1.3-4 Hz, 200 ms (now)      14.4%, 15.7/min,     7.6%, 15.7/min,
+//                                      longest 2.7 s       longest 2.7 s
+//
+//       About 16 events a minute is a plausible blink rate, and at 0.5-0.8 s
+//       each that explains 8-13% on-time. Electrode jumps (hundreds of uV
+//       within ~0.2 s) still fire it, correctly: they are artifacts too.
+//   What it does not catch: slow drifts and wobble below about 1.3 Hz, and eye
 //   movements or blinks under the limit - a 30 uV bump still lifts the theta
 //   envelope over threshold for about a third of a second and IS scored.
 //   What it cannot tell apart: a blink from genuine large slow (delta)
@@ -218,15 +238,15 @@ protocol "theta_down" {
 
   // --- Eye-movement guard (self-contained: this derive, this inhibit and the
   // `eye_guard` / `eye_guard_uv` controls; see the header) ---
-  // Slow-wave amplitude in uV: band-limit to 0.5-4 Hz, rectify, then a 300 ms
-  // exponential average - fast to rise on a blink, slow enough to outlast the
-  // tail the blink leaves in the theta envelope.
+  // Slow-wave amplitude in uV: band-limit to 1.3-4 Hz (above slow contact
+  // wobble), rectify, then a 200 ms exponential average - fast to rise on a
+  // blink, slow enough to outlast the tail it leaves in the theta envelope.
   derive "eye_level" {
     from = "raw"
     pipeline = [
-      bandpass(band: (0.5 Hz, 4 Hz), order: 2),
+      bandpass(band: (1.3 Hz, 4 Hz), order: 2),
       rectify(),
-      smooth(tau: 300 ms),
+      smooth(tau: 200 ms),
     ]
   }
 
