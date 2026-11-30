@@ -126,3 +126,23 @@ guard available to other protocols.
 So that this build does not block it: keep the eye guard and the gate as
 self-contained blocks, and record in the header the measured values (limit,
 hold, firing rate) the template's comments will need.
+
+## Redirect (2026-11-30, approved): drop the gate, build `theta_down`
+
+Replayed on two real BrainBit Flex recordings (Cz, thresholds held from the
+warm-up), the gated protocol holds reward 7-10% of the time at its 250 ms
+hold, 12-15% even with the theta inhibit at its loosest, and 28-44% at
+50-100 ms but in 75-100 fragments a minute. `smr_consolidated` held 59% live.
+Requiring reward and inhibits together starves the trainee; the hold
+requirement is the main cause.
+
+Decision:
+- SMR training stays with `smr_consolidated` (theta as a guard).
+- Theta-down becomes its own protocol, `theta_down`: theta is the single thing
+  the feedback follows, on a declared-latency envelope, continuous tone,
+  threshold held from the warm-up, with the eye-movement guard.
+- The eye-movement guard is also added to `smr_consolidated`.
+- `smr_theta_gated` is removed from this branch.
+
+The eye-guard and template follow-up sections above still apply, with
+`theta_down` as the protocol the guard is proven in.
