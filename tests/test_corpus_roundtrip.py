@@ -155,6 +155,17 @@ KNOWN_GAPS = {
     # "control kind 'duration' not renderable", the same first reason as the
     # two files above. What it would say once that one closes is not known.
     "smr_burst.refrain",
+    #
+    # `theta_down` has smr_consolidated's front end, session and high-beta
+    # mute plus an eye-movement guard. Measured at refrain v0.28.0, removing
+    # blockers in turn: "control kind 'duration' not renderable" first; with
+    # the `duration` controls, the control-bound latency and the `repeat`
+    # session inlined, the `linear(...)` identity on the high-beta inhibit ->
+    # "AttributeError: 'NoneType' object has no attribute 'value'"; with that
+    # inhibit removed, the eye guard -> "artifact inhibit action is flag, not
+    # mute". With all of those removed it describes in-subset. The guard's
+    # three-stage `eye_level` derive is not itself a blocker.
+    "theta_down.refrain",
 }
 # Closed by refrain-lang/refrain#39: composite_smr_theta_cz (weighted composite) and
 # hrv_resonance (passthrough / lf_envelope / auto_range / bare-ref reward) are now

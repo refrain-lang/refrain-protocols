@@ -1,0 +1,319 @@
+"""Behaviour gates for theta_down.refrain, run on BOTH evaluator backends.
+
+Theta (4-7 Hz) is the single thing the feedback follows: a tone that grows as
+the theta envelope falls below its threshold, a de-bounce-only reward on
+`below(theta, threshold)`, the EMG and high-beta mutes from smr_consolidated,
+and an eye-movement guard so a blink is not scored as a theta rise.
+
+These tests drive the real evaluator with authored synthetic EEG (sinusoids at
+5.5 Hz, 14 Hz and 25 Hz plus low white noise, amplitudes switched per
+segment; the blink is a 100 uV, 0.3 s sin^2 bump) and read the per-sample
+recorded streams. A sinusoid's envelope is its amplitude, so each segment's
+answer is known before the engine runs. They test code behaviour, not anything
+about a person.
+
+The structural fuzz gate cannot see this file (a `band_envelope` reward has no
+SOS for the fuzzer to classify; see test_smr_spindle.py's docstring), so these
+are its behavioural gates.
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+refrain = pytest.importorskip("refrain")
+from refrain.amp_profile import load_amp_profile  # noqa: E402
+from refrain.eval_ import Evaluator  # noqa: E402
+from refrain.ir_json import ir_to_json_obj  # noqa: E402
+from refrain.resolver import resolve  # noqa: E402
+
+from test_declared_latency import _chain, _floor_violation, _num  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+PATH = ROOT / "protocols" / "eeg" / "theta_down.refrain"
+_PROFILES = Path(refrain.__file__).parent / "amp_profiles"
+Q21 = load_amp_profile(str(_PROFILES / "q21.json"))
+BRAINBIT = load_amp_profile(str(_PROFILES / "brainbit_flex.json"))
+FS = 250
+CHUNK = 25  # 100 ms, as the recorder pushes
+CHANS = tuple(sorted(BRAINBIT.channel_names()))
+SITE = [c.upper() for c in CHANS].index("CZ")
+WARMUP_S = 120
+SEED_WINDOW_S = 60
+
+
+def _backends() -> list:
+    return [
+        "python",
+        pytest.param(
+            "rust",
+            marks=pytest.mark.skipif(
+                importlib.util.find_spec("refrain_core") is None,
+                reason="refrain_core wheel not built (build with maturin, as CI does)",
+            ),
+        ),
+    ]
+
+
+def _ir(amp=BRAINBIT, **bindings):
+    return resolve(refrain.parse_file(str(PATH)), amp, bindings=bindings or None)
+
+
+def _signal(segments, seed: int = 0) -> np.ndarray:
+    """Concatenate (seconds, smr_uv, theta_uv, hbeta_uv) segments at FS.
+
+    Phase runs continuously across segments so a switch changes amplitude
+    only. Low white noise (0.3 uV) keeps every band non-degenerate.
+    """
+    rng = np.random.default_rng(seed)
+    parts, n0 = [], 0
+    for seconds, smr, theta, hbeta in segments:
+        n = int(round(seconds * FS))
+        t = (n0 + np.arange(n)) / FS
+        parts.append(
+            smr * np.sin(2 * np.pi * 14.0 * t)
+            + theta * np.sin(2 * np.pi * 5.5 * t)
+            + hbeta * np.sin(2 * np.pi * 25.0 * t)
+            + rng.normal(0.0, 0.3, n)
+        )
+        n0 += n
+    return np.concatenate(parts)
+
+
+def _run(
+    ir, x: np.ndarray, backend: str, *, skip_warmup: bool = False, controls=None, fine=None,
+) -> dict:
+    """Push `x` on Cz; return each recorded stream, concatenated, one value per sample.
+
+    Chunks are 100 ms, as the recorder pushes, except inside `fine` (start_s,
+    end_s), where they are one sample: inhibit taps are reported once per
+    chunk, so that is where an inhibit is read sample by sample. Outside it an
+    inhibit tap is the chunk's last value repeated. `_state` is the evaluator
+    state each sample was processed in.
+    """
+    ev = Evaluator.live(
+        ir, sample_rate_hz=float(FS), channel_names=CHANS,
+        backend=backend, record_streams=True,
+    )
+    for name, value in (controls or {}).items():
+        ev.set_control(name, value)
+    ev.start(skip_warmup=skip_warmup)
+    X = np.zeros((len(x), len(CHANS)))
+    X[:, SITE] = x
+    a, b = (int(fine[0] * FS), int(fine[1] * FS)) if fine else (-1, -1)
+    out: dict[str, list] = {}
+    states: list[str] = []
+    k = 0
+    while k + CHUNK <= len(x) or (a <= k < b):
+        step = 1 if a <= k < b else CHUNK
+        states += [ev.state] * step
+        ev.step_chunk(X[k: k + step])
+        for key, v in ev.last_streams().items():
+            out.setdefault(key, []).append(np.asarray(v, dtype=float))
+        for key, v in ev.last_taps().items():
+            if key.startswith("inhibit/"):
+                out.setdefault(key, []).append(np.full(step, float(bool(v))))
+        k += step
+    streams = {k: np.concatenate(v) for k, v in out.items()}
+    streams["_state"] = states
+    return streams
+
+
+def _window(streams: dict, start_s: float, end_s: float) -> dict:
+    a, b = int(start_s * FS), int(end_s * FS)
+    return {k: v[a:b] for k, v in streams.items() if isinstance(v, np.ndarray)}
+
+
+# The run every behaviour test shares: the declared 2-minute warm-up at a
+# middling level (theta 3 uV), which seeds the baseline-style threshold (the
+# default) at about 3 uV, then a run segment. High-beta drops after the warm-up
+# so the high-beta mute - a 95th percentile of the warm-up - never trips, and
+# the EMG guard is off: on white noise its percentile mute fires on about a
+# quarter of samples (measured), zeroing the tone for reasons not under test.
+WARMUP = (WARMUP_S, 5.0, 3.0, 1.5)
+
+
+def _session(run_segments, backend, *, blink_at=None, blink_uv=0.0, fine=None, **bindings):
+    x = _signal([WARMUP, *run_segments])
+    if blink_at is not None and blink_uv:
+        n = int(0.3 * FS)
+        at = int(blink_at * FS)
+        x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
+    ir = _ir(artifact_guard="off", **bindings)
+    s = _run(ir, x, backend, fine=fine)
+    assert s["_state"][WARMUP_S * FS] == "run"
+    return s
+
+
+# --------------------------------------------------------------------------
+# structure
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("backend", _backends())
+def test_resolves_and_steps_on_both_backends(backend):
+    # A research amp (linked ears) and a consumer amp (device reference): the
+    # montage reads amp.reference, so both must resolve with no bindings.
+    for amp in (Q21, BRAINBIT):
+        ir = resolve(refrain.parse_file(str(PATH)), amp)
+        chans = tuple(sorted(amp.channel_names()))
+        ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=chans, backend=backend)
+        ev.start(skip_warmup=True)
+        rng = np.random.default_rng(7)
+        for _ in range(20):
+            ev.step_chunk(rng.normal(0, 10, size=(CHUNK, len(chans))))
+        assert ev.state == "run"
+
+
+def test_declared_latency_meets_floor():
+    ir = ir_to_json_obj(_ir(Q21))
+    want = {"theta_envelope": 340.0, "high_beta_envelope": 320.0}
+    envelopes = {
+        n for n, d in ir["derives"].items() if _chain(d["expression"])[0] == ["band_envelope"]
+    }
+    assert envelopes == set(want)
+    for derive, ms in want.items():
+        _, call = _chain(ir["derives"][derive]["expression"])
+        args = {a["name"]: a["value"] for a in call["args"] if a["name"]}
+        assert _num(args["latency"]) == ms, derive
+        lo, hi = (_num(e) for e in args["band"]["elements"])
+        assert _num(args["latency"]) >= 1000.0 / (hi - lo), derive
+        assert _floor_violation(call) is None, derive
+
+
+def test_chime_is_unbound():
+    # One sound: a de-bounce-only reward is held most of the time, so a chime
+    # on it would be a buzzer (the argument in smr_consolidated's `output`).
+    ir = ir_to_json_obj(_ir(Q21))
+    assert "audio_chime" not in ir["output"]
+    gain = ir["output"]["audio_gain"]
+    assert (gain["node"], gain["field_path"]) == ("reward_field", "continuous")
+
+
+# --------------------------------------------------------------------------
+# the tone follows theta, and only theta
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("backend", _backends())
+def test_tone_rises_when_theta_falls(backend):
+    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend)
+    # Skip the first second of each segment: the envelope's own delay.
+    low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
+    high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
+    gain_low, gain_high = low["output/audio_gain"].mean(), high["output/audio_gain"].mean()
+    assert gain_low - gain_high >= 0.3, (gain_low, gain_high)
+    assert (low["reward.event.holds"] > 0.5).mean() >= 0.80
+    assert (high["reward.event.holds"] > 0.5).mean() <= 0.10
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_smr_level_does_not_move_the_tone(backend):
+    s = _session([(10.0, 5.0, 2.0, 0.5), (10.0, 15.0, 2.0, 0.5)], backend)
+    before = _window(s, WARMUP_S + 1, WARMUP_S + 10)["output/audio_gain"].mean()
+    after = _window(s, WARMUP_S + 11, WARMUP_S + 20)["output/audio_gain"].mean()
+    assert abs(after - before) < 0.05, (before, after)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_baseline_threshold_comes_from_the_warmup_and_holds(backend):
+    ir = _ir(threshold_style="baseline")
+    j = ir_to_json_obj(ir)
+    assert j["session"]["phases"][0]["name"] == "warmup"
+    assert j["session"]["phases"][0]["duration_ms"] == WARMUP_S * 1000
+    default = _num(j["controls"]["theta_threshold_uv"]["default"])
+    pct = _num(j["controls"]["theta_reward_rate"]["default"])
+    # Theta envelope about 4 uV through the warm-up, then the same signal for a
+    # minute of run - long enough that a rolling threshold would have moved.
+    s = _run(ir, _signal([(WARMUP_S + 60, 5.0, 4.0, 1.5)], seed=3), backend)
+    run_at = s["_state"].index("run")
+    assert run_at == WARMUP_S * FS, "warm-up did not end where declared"
+    seed_from = run_at - SEED_WINDOW_S * FS
+    want = float(np.percentile(s["theta_envelope"][seed_from:run_at], pct))
+    got = float(s["theta_t"][run_at])
+    assert got != pytest.approx(default), "theta_t is still the literal default"
+    assert got == pytest.approx(want, rel=0.30), (got, want)
+    held = s["theta_t"][run_at:]
+    assert len(held) == 60 * FS
+    assert held.max() - held.min() < 1e-9, "theta_t moved during the run phase"
+
+
+# --------------------------------------------------------------------------
+# the eye-movement guard
+# --------------------------------------------------------------------------
+# A blink is a large slow transient with real 4-7 Hz content: the 100 uV,
+# 0.3 s bump below drives the theta envelope far over its threshold for about
+# half a second, which would score as "theta went up". The guard marks those
+# samples unobservable (`kind = "artifact"`), so the reward's streak freezes.
+# The engine has no action that holds the TONE at its pre-blink level, so the
+# tone still dips with the envelope (see the protocol's header); only the
+# scoring is protected.
+BLINK_AT = WARMUP_S + 10.0
+BLINK_WINDOW = (BLINK_AT - 0.5, BLINK_AT + 2.5)  # read sample by sample
+CLEAN_RUN = (20.0, 5.0, 1.5, 0.5)  # theta low: the reward holds
+
+
+def _blink(blink_uv: float, backend: str, eye_guard: str = "on") -> dict:
+    return _session(
+        [CLEAN_RUN], backend, blink_at=BLINK_AT, blink_uv=blink_uv,
+        fine=BLINK_WINDOW, eye_guard=eye_guard,
+    )
+
+
+def _after_onset(s: dict, seconds: float) -> dict:
+    return _window(s, BLINK_AT, BLINK_AT + seconds)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_fires_on_a_blink_and_not_on_clean_signal(backend):
+    blink = _after_onset(_blink(100.0, backend), 0.3)
+    assert blink["inhibit/eye"].any(), "the guard missed a 100 uV blink"
+    # 20 s of stationary clean signal at the end of the warm-up (where a
+    # rolling percentile would be fully trained and fire on its top few
+    # percent), then the 20 s of clean run.
+    clean = _window(_blink(0.0, backend), WARMUP_S - 20.0, WARMUP_S + 20.0)
+    assert not clean["inhibit/eye"].any(), "the guard fired on clean signal"
+    # The limit sits above a 30 uV slow bump: small movements are not blinks.
+    small = _after_onset(_blink(30.0, backend), 2.0)
+    assert not small["inhibit/eye"].any(), "a 30 uV bump tripped the guard"
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_covers_the_theta_tail(backend):
+    s = _after_onset(_blink(100.0, backend), 2.0)
+    theta_high = s["theta_envelope"] > s["theta_t"]
+    assert theta_high.sum() >= 0.3 * FS, "the blink never pushed theta over threshold"
+    covered = s["inhibit/eye"][theta_high] > 0.5
+    assert covered.mean() >= 0.90, covered.mean()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_blink_is_not_scored_with_guard_on(backend):
+    on = _after_onset(_blink(100.0, backend, "on"), 2.0)
+    off = _after_onset(_blink(100.0, backend, "off"), 2.0)
+    lost_on = (on["reward.event.holds"] < 0.5).sum() / FS
+    lost_off = (off["reward.event.holds"] < 0.5).sum() / FS
+    assert lost_off >= 0.4, f"without the guard a blink cost only {lost_off:.2f} s - tests nothing"
+    assert lost_on <= 0.4 * lost_off, (lost_on, lost_off)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_sustained_theta_is_still_scored_with_guard_on(backend):
+    # A real theta rise - a few uV, no large transient - is not an eye event:
+    # it lowers the tone and drops the reward with the guard on.
+    s = _session(
+        [(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend,
+        fine=(WARMUP_S + 9.0, WARMUP_S + 14.0), eye_guard="on",
+    )
+    low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
+    high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
+    assert high["output/audio_gain"].mean() < low["output/audio_gain"].mean() - 0.3
+    assert (high["reward.event.holds"] > 0.5).mean() <= 0.10
+    assert not _window(s, WARMUP_S, WARMUP_S + 20)["inhibit/eye"].any(), (
+        "a sustained theta rise tripped the eye guard"
+    )
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_guard_off_never_fires(backend):
+    s = _window(_blink(100.0, backend, "off"), *BLINK_WINDOW)
+    assert not s["inhibit/eye"].any()

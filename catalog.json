@@ -1,6 +1,6 @@
 {
   "schema": "protocol-meta/1",
-  "count": 50,
+  "count": 51,
   "protocols": [
     {
       "file": "protocols/eeg/alpha_coherence.refrain",
@@ -1431,6 +1431,45 @@
           "artifact_guard",
           "artifact_strictness",
           "smr_threshold_uv"
+        ]
+      }
+    },
+    {
+      "file": "protocols/eeg/theta_down.refrain",
+      "name": "theta_down",
+      "draft": true,
+      "meta": {
+        "version": "1.0.0",
+        "evidence": "exploratory",
+        "description": "Theta (4-7 Hz) down-training on one declared-latency envelope, with a continuous tone that grows as theta falls - practitioner-selected site and thresholds",
+        "title": "Theta training - continuous feedback",
+        "summary": "A tone that grows louder as 4-7 Hz theta falls below its threshold, with thresholds held from the warm-up by default. Muscle and high-beta silence the tone; blinks pause credit.",
+        "family": "theta_down",
+        "threshold_style": "selectable",
+        "status": "draft",
+        "modality": "eeg",
+        "eyes": "open",
+        "goals": [
+          "focus_attention"
+        ],
+        "author": "Peak Mind",
+        "citation": "Lubar J.F. (theta downtraining); the declared-latency envelope, the continuous tone and the guards here are local implementation choices, not from that work",
+        "advanced_controls": [
+          "site",
+          "block_len",
+          "block_count",
+          "theta_lo_hz",
+          "theta_hi_hz",
+          "hbeta_lo_hz",
+          "hbeta_hi_hz",
+          "theta_latency",
+          "reward_dwell",
+          "hbeta_inhibit_rate",
+          "artifact_guard",
+          "artifact_strictness",
+          "eye_guard",
+          "eye_guard_uv",
+          "theta_threshold_uv"
         ]
       }
     },

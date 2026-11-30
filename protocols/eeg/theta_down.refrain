@@ -1,0 +1,388 @@
+// THETA DOWN-TRAINING - CONTINUOUS FEEDBACK (4-7 Hz, one declared-latency envelope)
+//
+// Theta is the single thing the feedback follows. One tone, whose loudness
+// rises as the 4-7 Hz theta envelope falls below its threshold and fades as
+// theta rises above it; a reward counted whenever theta is below threshold,
+// with a de-bounce and no duration criterion. Muscle and high-beta silence the
+// tone; a blink pauses credit (see EYE-MOVEMENT GUARD).
+//
+// HOW IT DIFFERS FROM `high_beta_down` SET TO 4-7 Hz (the retired
+//   `legacy/theta_down_cz` points there):
+//   - FRONT END: `band_envelope(band:, latency:)` with the delay written in
+//     the source (`theta_latency`, 340 ms), where `high_beta_down`'s
+//     bandpass -> hilbert -> magnitude -> smooth chain carries a delay nobody
+//     chose.
+//   - THE TONE IS CONTINUOUS AND UNGATED, and there is no chime. There, the
+//     tone plays only while a 250 ms dwell holds and a chime marks each
+//     reward. Here `reward_dwell` (default 4 ms) is a de-bounce, not a
+//     criterion, and the tone tracks theta the whole time.
+//   - THRESHOLD STYLE defaults to "baseline": the threshold is seeded from the
+//     warm-up and then held, so a real, sustained drop in theta earns a louder
+//     tone. A rolling percentile re-centres on the trainee and cannot reward a
+//     sustained change. "adaptive" stays selectable.
+//   - GUARDS: the EMG mute AND a high-beta (16-30 Hz) mute, as in
+//     `smr_consolidated`, plus the eye-movement guard. `high_beta_down` has
+//     the EMG mute only.
+//   - SESSION LENGTH is a setting (`block_len`, `block_count`).
+//
+// HOW IT DIFFERS FROM `smr_consolidated` (same front end, same EMG and
+//   high-beta mutes, same session): there theta is a `flag()` guard that
+//   pauses SMR credit and never touches the tone. Here theta IS the trained
+//   band: the tone follows it. No SMR reward, no 8-12 Hz guard.
+//
+// THE REWARD-RATE SLIDER READS THE RIGHT WAY ROUND WITHOUT INVERSION. The
+//   control is `theta_reward_rate`, deliberately NOT `*_reward_pct`. Theta is
+//   below its own Nth percentile N% of the time, so for this `below(...)`
+//   reward the raw percentile already IS the reward rate: 60 means about 60%
+//   reward at the start, and raising it raises reward (an easier threshold).
+//   The recorder shows and sends `100 - value` for any control whose name
+//   ends in `_reward_pct` (recorder/backend/feedback/manifest.py,
+//   `apply_reward_rate_view`) - correct for an `above(...)` up-train, but
+//   here it would display 40 for a 60% reward rate and make raising the
+//   slider LOWER reward. The structural check beside that name rule already
+//   excludes `below(...)` rewards. In baseline style the percentile picks the
+//   seeded threshold; in adaptive style it is the rolling threshold.
+//
+// THE NARROWED-BAND LATENCY HAZARD. A `band_envelope` cannot be faster than
+//   its band is wide: below about 1000 / bandwidth ms it is less accurate than
+//   the chain it replaced. At 4-7 Hz the floor is 334 ms, and `theta_latency`
+//   cannot go below 340 ms. But the band edges are Advanced controls:
+//   NARROWING THETA BELOW ~2.9 Hz without raising `theta_latency` puts the
+//   envelope under its floor, and nothing stops it. The high-beta envelope
+//   (16-30 Hz, 320 ms, floor 72 ms) has room. tests/test_declared_latency.py
+//   checks the defaults only.
+//
+// HOST DEPENDENCY: AC-COUPLED INPUT. On an amplifier that delivers a DC
+//   offset (BrainBit Flex has been measured at about -120,000 uV),
+//   `band_envelope` leaks DC into the low bands, and the theta envelope reads
+//   the offset rather than theta - here, the whole feedback signal. The host
+//   must AC-couple (high-pass) the engine input before it reaches this file
+//   (coherence-recorder PR 297). `requires.coupling = "ac"` declares the
+//   need; it does not enforce it.
+//
+// EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
+//   `eye_guard` and `eye_guard_uv`; one self-contained block, written to be
+//   lifted into other protocols). A blink is a 50-200 uV slow transient with
+//   real 4-7 Hz content: a 100 uV, 0.3 s blink-shaped bump drives the theta
+//   envelope to 15.6 uV against a 3 uV threshold for about 0.6 s, which would
+//   score as "theta went up". The guard marks those samples UNOBSERVABLE
+//   (`kind = "artifact"`, `action = flag()`): the reward's dwell freezes its
+//   streak, so `reward.event.holds` keeps its pre-blink value and the blink
+//   costs no credit (measured: 0 s of reward lost, against 0.60 s without
+//   the guard).
+//   WHAT THE TONE DOES DURING A BLINK: IT STILL DIPS. The tone is the theta
+//   envelope's own sigmoid, and the engine has no action that holds an
+//   output at its pre-blink level: `freeze` zeroes the output exactly as
+//   `mute` does (measured identical on both backends, as the refrain docs
+//   say). So the trainee hears the tone fall to about 0.08 for roughly half a
+//   second. `flag()` is used because it leaves that dip as it is, where
+//   `mute`/`freeze` would turn it into silence for longer (the guard's whole
+//   on-time plus a release). Holding the tone through a blink needs an engine
+//   feature; this protocol only keeps the blink from being scored.
+//   Values a template will need (authored signals, both backends, Cz,
+//   250 Hz):
+//     - metric: `bandpass(0.5-4 Hz, order 2) -> rectify -> smooth(tau 300 ms)`,
+//       in uV. Delta-band, so it reads the blink and not theta itself:
+//       sustained 15 uV theta reads 4.2 uV; clean signal under 1 uV.
+//       Rectify-and-smooth rather than `band_envelope`: the guard has to rise
+//       before the theta envelope does and fall after it, and a declared-
+//       latency envelope's symmetric response cannot do both at a limit that
+//       also ignores small bumps. Not `bandpower`: as an inhibit metric it is
+//       in uV2, which no control kind can carry, and the Rust core refuses it
+//       as a derive stage.
+//     - limit: `eye_guard_uv` default 11 uV, a FIXED value, not a percentile
+//       (a percentile flags the top few percent of moments in someone who
+//       never blinks). Chosen at the geometric middle of the two cases it
+//       must separate here: a 30 uV, 0.3 s bump peaks at 8.8 uV (must not
+//       fire), and a 100 uV blink stays at or above 14.5 uV for as long as it
+//       holds theta over this file's threshold (must fire throughout) - about
+//       1.25x and 1.3x margin.
+//     - hold: after a 100 uV / 0.3 s blink the guard is on from 184 ms to
+//       944 ms after onset (about 0.76 s), covering the 196-796 ms the theta
+//       envelope sits over threshold.
+//     - the limit is FOR Cz. Frontal sites see blinks several times larger,
+//       and an 11 uV limit would fire there constantly; raise it per site.
+//     - firing rate on real recordings: not yet measured.
+//   What it does not catch: slow drifts below 0.5 Hz (filtered out), and eye
+//   movements or blinks under the limit - a 30 uV bump still lifts the theta
+//   envelope over threshold for about a third of a second and IS scored.
+//   What it cannot tell apart: a blink from genuine large slow (delta)
+//   activity above the limit - both freeze credit. `eye_guard = "off"` pins
+//   the limit at 1,000,000,000 uV, which the metric cannot reach.
+//
+// MEASURED ON THE REPLAY CORPUS - PLACEHOLDER, to be filled in by
+//   measurement (n=?, Rust backend, default controls). Not yet measured; do
+//   not cite.
+//
+//       threshold_style   reward time   tone audible   eye guard on
+//         baseline            TBD            TBD            TBD
+//         adaptive            TBD            TBD            TBD
+//
+// WHAT HAS NOT BEEN ESTABLISHED
+//   - NEVER TRIALLED. No one has trained on this file.
+//   - REWARD TIME, TONE LEVELS AND GUARD RATES ARE UNMEASURED on real
+//     recordings (the table above).
+//   - BASELINE STYLE ASSUMES A REPRESENTATIVE WARM-UP. The threshold is the
+//     last 60 s of the 2 min warm-up and does not move afterwards. A warm-up
+//     spent drowsy, tense or blinking heavily sets the threshold the rest of
+//     the session is held to.
+//   - THE OUTPUT PATH IS UNMEASURED on real hardware: 340 ms of envelope plus
+//     transport and audio, never measured on a live rig.
+//   - NO SPATIAL CRITERION. Theta at one site; frontal-midline and posterior
+//     theta, and slow eye activity under the guard's limit, are not told apart.
+
+protocol "theta_down" {
+
+  meta {
+    version           = "1.0.0"
+    evidence          = "exploratory"
+    description       = "Theta (4-7 Hz) down-training on one declared-latency envelope, with a continuous tone that grows as theta falls - practitioner-selected site and thresholds"
+    title             = "Theta training - continuous feedback"
+    summary           = "A tone that grows louder as 4-7 Hz theta falls below its threshold, with thresholds held from the warm-up by default. Muscle and high-beta silence the tone; blinks pause credit."
+    family            = "theta_down"
+    threshold_style   = "selectable"
+    status            = "draft"
+    modality          = "eeg"
+    eyes              = "open"
+    goals             = ["focus_attention"]
+    author            = "Peak Mind"
+    citation          = "Lubar J.F. (theta downtraining); the declared-latency envelope, the continuous tone and the guards here are local implementation choices, not from that work"
+    advanced_controls = [
+      "site",
+      "block_len", "block_count",
+      "theta_lo_hz", "theta_hi_hz",
+      "hbeta_lo_hz", "hbeta_hi_hz",
+      "theta_latency", "reward_dwell",
+      "hbeta_inhibit_rate",
+      "artifact_guard", "artifact_strictness",
+      "eye_guard", "eye_guard_uv",
+      "theta_threshold_uv",
+    ]
+  }
+
+  requires {
+    coupling    = "ac"
+    sample_rate = ">= 250 Hz"
+    impedance   = "not_required"
+    markers     = "not_required"
+  }
+
+  input "raw" {
+    montage = referential(active: site, reference: amp.reference)
+  }
+
+  // The trained band. 340 ms: the 4-7 Hz floor is 334 ms.
+  derive "theta_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (theta_lo_hz, theta_hi_hz), latency: theta_latency),
+    ]
+  }
+
+  // High-beta guard input - EMG bleed and hyperarousal; 320 ms for stability,
+  // as in `smr_consolidated`.
+  derive "high_beta_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (hbeta_lo_hz, hbeta_hi_hz), latency: 320 ms),
+    ]
+  }
+
+  // Held at a microvolt value seeded from the warm-up in "baseline" style (the
+  // default); a 2-minute rolling percentile in "adaptive" style.
+  threshold "theta_t" {
+    signal       = "theta_envelope"
+    type         = threshold_style == "baseline"
+                     ? absolute(value: theta_threshold_uv)
+                     : percentile(target_pct: theta_reward_rate, window: 2 min)
+    live_tunable = true
+  }
+
+  // EMG and high-beta guards, as `smr_consolidated` has them: artifact
+  // silences the tone. See that file for the on/off fold and for why the
+  // high-beta metric is `linear(..., slope: 1)` and not `passthrough`.
+  inhibit "emg" {
+    metric    = bandpower(input: "raw", band: (50 Hz, 100 Hz), window: 100 ms)
+    threshold = percentile(
+      target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+      window: 2 min
+    )
+    action    = mute(release: 200 ms)
+  }
+
+  inhibit "hbeta" {
+    metric    = linear("high_beta_envelope", midpoint: 0 uV, slope: 1)
+    threshold = percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+    action    = mute(release: 200 ms)
+  }
+
+  // --- Eye-movement guard (self-contained: this derive, this inhibit and the
+  // `eye_guard` / `eye_guard_uv` controls; see the header) ---
+  // Slow-wave amplitude in uV: band-limit to 0.5-4 Hz, rectify, then a 300 ms
+  // exponential average - fast to rise on a blink, slow enough to outlast the
+  // tail the blink leaves in the theta envelope.
+  derive "eye_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (0.5 Hz, 4 Hz), order: 2),
+      rectify(),
+      smooth(tau: 300 ms),
+    ]
+  }
+
+  // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
+  // and `flag()` leaves the tone alone (the header says why not `mute` or
+  // `freeze`). A fixed limit, folded on/off inside the `value` argument the
+  // way `artifact_guard` folds its `target_pct`.
+  inhibit "eye" {
+    metric    = linear("eye_level", midpoint: 0 uV, slope: 1)
+    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+    action    = flag()
+    kind      = "artifact"
+  }
+
+  reward {
+    // A de-bounce, not a criterion; NO `tolerance` (with `duration` bound to a
+    // control the resolver skips its tolerance check, so a tolerance could
+    // latch the reward on - see `smr_consolidated`'s reward block).
+    event = dwell(
+      condition: below("theta_envelope", "theta_t"),
+      duration: reward_dwell
+    )
+    // Rises as theta falls: threshold over envelope, as `high_beta_down` does
+    // it. 0.5 at the threshold, about 0.95 at half of it.
+    continuous = sigmoid("theta_t" / "theta_envelope",
+                         midpoint: 1.0, steepness: 3)
+  }
+
+  output {
+    // ONE SOUND. `audio_chime` is deliberately unbound: with a 4 ms
+    // de-bounce the reward is held most of the time and changes state many
+    // times a minute, so a chime on it would be a buzzer, not a reinforcer
+    // (the argument in `smr_consolidated`'s `output`). The tone carries the
+    // contingency continuously.
+    audio_gain  = reward.continuous
+  }
+
+  controls {
+    // Session length, fixed when the protocol is compiled (not live).
+    block_len   = duration { default = 5 min; range = (2 min, 10 min); label = "Block length" }
+    block_count = number   { default = 4;     range = (1, 8);           label = "Blocks" }
+    threshold_style = mode {
+      choices = ["baseline", "adaptive"]
+      default = "baseline"
+      label   = "Threshold style"
+    }
+    // --- Basic: the only two controls NOT listed in advanced_controls ---
+    // Reads as a reward rate as-is; see the header for why it is not named
+    // `*_reward_pct`.
+    theta_reward_rate = percent {
+      default      = 60
+      range        = (30, 85)
+      label        = "Theta reward rate"
+      live_tunable = true
+    }
+    site = placement {
+      kind    = "active"
+      default = "Cz"
+      label   = "Training site"
+    }
+    theta_lo_hz = frequency {
+      default      = 4 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Theta band low edge"
+      live_tunable = false
+    }
+    theta_hi_hz = frequency {
+      default      = 7 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Theta band high edge"
+      live_tunable = false
+    }
+    hbeta_lo_hz = frequency {
+      default      = 16 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "High-beta inhibit band low edge"
+      live_tunable = false
+    }
+    hbeta_hi_hz = frequency {
+      default      = 30 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "High-beta inhibit band high edge"
+      live_tunable = false
+    }
+    // Resolve-time only, like the band edges; floor 340 ms (see the header).
+    theta_latency = duration {
+      default      = 340 ms
+      range        = (340 ms, 600 ms)
+      label        = "Theta envelope latency"
+      live_tunable = false
+    }
+    // Resolve-time only: the plain `dwell` bakes its sample count and has no
+    // update_control hook. 4 ms is one sample at the minimum declared rate.
+    reward_dwell = duration {
+      default      = 4 ms
+      range        = (4 ms, 500 ms)
+      label        = "Reward de-bounce"
+      live_tunable = false
+    }
+    // 95, the loosest the range allows: this guard takes the SOUND away.
+    hbeta_inhibit_rate = percent {
+      default      = 95
+      range        = (50, 95)
+      label        = "High-beta inhibit rate"
+      live_tunable = true
+    }
+    artifact_guard = mode {
+      choices = ["on", "off"]
+      default = "on"
+      label   = "Artifact guard (EMG)"
+    }
+    artifact_strictness = percent {
+      default      = 95
+      range        = (50, 99)
+      label        = "Artifact guard strictness"
+      live_tunable = true
+    }
+    // --- Advanced: eye-movement guard (see the header) ---
+    eye_guard = mode {
+      choices = ["on", "off"]
+      default = "on"
+      label   = "Eye-movement guard"
+    }
+    // For Cz. Frontal sites need a larger limit.
+    eye_guard_uv = voltage {
+      default      = 11 uV
+      range        = (5 uV, 200 uV)
+      label        = "Eye-movement limit"
+      live_tunable = true
+    }
+    // --- Advanced: baseline-style threshold (seeded from the warm-up; the
+    // default applies only if seeding is bypassed) ---
+    theta_threshold_uv = voltage {
+      default      = 8.0 uV
+      range        = (2.0 uV, 30.0 uV)
+      label        = "Theta threshold"
+      live_tunable = true
+      seed = percentile {
+        from       = "theta_envelope"
+        window     = 60 s
+        target_pct = theta_reward_rate
+      }
+    }
+  }
+
+  // As `smr_consolidated`: the muted warm-up is what the baseline threshold
+  // is seeded from (its last 60 s).
+  session {
+    phases = [
+      phase { name = "warmup";   duration = 120 s; output_muted = true },
+      repeat {
+        count = block_count
+        phase = phase { name = "block"; duration = block_len; mode = timed_with_floor }
+        rest  = phase { name = "rest";  duration = 2 min;     output_muted = true }
+      },
+      phase { name = "cooldown"; duration = 30 s;  output_muted = true },
+    ]
+  }
+}
