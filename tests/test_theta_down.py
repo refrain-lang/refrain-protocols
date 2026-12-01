@@ -3,7 +3,8 @@
 Theta (4-7 Hz) is the single thing the feedback follows: a tone that grows as
 the theta envelope falls below its threshold, a de-bounce-only reward on
 `below(theta, threshold)`, the EMG and high-beta mutes from smr_consolidated,
-and an eye-movement guard so a blink is not scored as a theta rise.
+and an eye-movement guard so a blink is not scored as a theta rise and, since
+1.1.0, does not move the tone either (it holds it; needs Refrain 0.29).
 
 These tests drive the real evaluator with authored synthetic EEG (sinusoids at
 5.5 Hz, 14 Hz and 25 Hz plus low white noise, amplitudes switched per
@@ -92,7 +93,8 @@ def _run(
 
     Chunks are 100 ms, as the recorder pushes, except inside `fine` (start_s,
     end_s), where they are one sample: inhibit taps and `muted` are reported
-    once per chunk, so that is where they are read sample by sample. Outside it
+    once per chunk (and so is `held`), so that is where they are read sample
+    by sample. Outside it
     such a tap is the chunk's last value repeated. `_state` is the evaluator
     state each sample was processed in. `schedule` maps a time in seconds to
     `{control: value}`, written with `set_control` before that sample's chunk.
@@ -121,7 +123,7 @@ def _run(
         for key, v in ev.last_streams().items():
             out.setdefault(key, []).append(np.asarray(v, dtype=float))
         for key, v in ev.last_taps().items():
-            if key.startswith("inhibit/") or key == "muted":
+            if key.startswith("inhibit/") or key in ("muted", "held"):
                 out.setdefault(key, []).append(np.full(step, float(bool(v))))
         k += step
     streams = {k: np.concatenate(v) for k, v in out.items()}
@@ -303,10 +305,10 @@ def test_reward_rate_sets_the_seeded_threshold(backend):
 # A blink is a large slow transient with real 4-7 Hz content: the 100 uV,
 # 0.3 s bump below drives the theta envelope far over its threshold for about
 # half a second, which would score as "theta went up". The guard marks those
-# samples unobservable (`kind = "artifact"`), so the reward's streak freezes.
-# The engine has no action that holds the TONE at its pre-blink level, so the
-# tone still dips with the envelope (see the protocol's header); only the
-# scoring is protected.
+# samples unobservable (`kind = "artifact"`), so the reward's streak freezes,
+# and since 1.1.0 it HOLDS the tone where it was (`action = hold(release: 200
+# ms)`, Refrain 0.29) instead of letting it dip with the envelope - see THE EYE
+# GUARD HOLDS THE TONE below.
 BLINK_AT = WARMUP_S + 10.0
 BLINK_WINDOW = (BLINK_AT - 0.5, BLINK_AT + 2.5)  # read sample by sample
 CLEAN_RUN = (20.0, 5.0, 1.5, 0.5)  # theta low: the reward holds
@@ -340,7 +342,7 @@ def eye_floor(n: int, rms: float = 8.0, seed: int = 3) -> np.ndarray:
 
 
 def eye_session(path: Path, backend: str, *, blink_uv: float = 0.0, run=None,
-                transient_at: float | None = None, **bindings) -> dict:
+                transient_at: float | None = None, src: str | None = None, **bindings) -> dict:
     x = _signal([WARMUP, run or (20.0, 8.0, 1.5, 0.5)])
     x += eye_floor(len(x))
     if blink_uv:
@@ -350,8 +352,8 @@ def eye_session(path: Path, backend: str, *, blink_uv: float = 0.0, run=None,
     if transient_at is not None:
         at = int(transient_at * FS)
         x[at: at + int(0.5 * FS)] += 500.0
-    ir = resolve(refrain.parse_file(str(path)), BRAINBIT,
-                 bindings={"artifact_guard": "off", **bindings})
+    ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
+    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", **bindings})
     return _run(ir, x, backend, fine=(WARMUP_S - 20.0, WARMUP_S + 20.0))
 
 
@@ -473,6 +475,196 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
 def test_eye_guard_off_never_fires(backend):
     s = _window(_blink(100.0, backend, "off"), *BLINK_WINDOW)
     assert not s["inhibit/eye"].any()
+
+
+# --------------------------------------------------------------------------
+# the eye guard holds the tone (helpers take a path, so another file that
+# adopts the hold can reuse them)
+# --------------------------------------------------------------------------
+# `action = hold(release: 200 ms)`: while the guard is up, and for 200 ms
+# after, the tone repeats the value it had at the last sample with no mute or
+# hold gate up, and the `held` tap is true. A mute still wins and reads 0.
+# `muted` does not go true for a hold alone. The copy with the guard put back
+# to `flag()` is what every behaviour here is compared against.
+EYE_HOLD = "action    = hold(release: 200 ms)"
+HOLD_RUN = (20.0, 8.0, 1.5, 0.5)  # theta low, so the tone is up
+MUSCLE_AT = BLINK_AT + 0.1
+
+
+def flag_copy(path: Path) -> str:
+    """The file with its eye guard put back to the `flag()` it was before."""
+    src = path.read_text()
+    assert src.count(EYE_HOLD) == 1, f"{path.name}: the eye guard is not a 200 ms hold"
+    return src.replace(EYE_HOLD, "action    = flag()")
+
+
+def hold_blink(path: Path, backend: str, *, src: str | None = None,
+               muscle: bool = False) -> dict:
+    """A 100 uV, 0.3 s blink at BLINK_AT on the steady test signal, read sample by sample.
+
+    `muscle` adds a 0.4 s, 10 uV burst at 75 Hz from MUSCLE_AT with the
+    muscle guard on; otherwise that guard is off, as in every other blink
+    test.
+    """
+    x = _signal([WARMUP, HOLD_RUN])
+    n = int(0.3 * FS)
+    at = int(BLINK_AT * FS)
+    x[at: at + n] += 100.0 * np.sin(np.pi * np.arange(n) / n) ** 2
+    if muscle:
+        t = np.arange(len(x)) / FS
+        m = (t >= MUSCLE_AT) & (t < MUSCLE_AT + 0.4)
+        x[m] += 10.0 * np.hanning(m.sum()) * np.sin(2 * np.pi * 75.0 * t[m])
+    ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
+    ir = resolve(ast, BRAINBIT, bindings=None if muscle else {"artifact_guard": "off"})
+    s = _run(ir, x, backend, fine=BLINK_WINDOW)
+    assert s["_state"][int(BLINK_AT * FS)] == "run"
+    return s
+
+
+def _held_value(s: dict) -> float:
+    """The tone at the last sample before the blink's hold rose."""
+    held = s["held"] > 0.5
+    first = int(BLINK_AT * FS) + int(np.argmax(held[int(BLINK_AT * FS):]))
+    assert held[first] and not held[first - 1]
+    return float(s["output/audio_gain"][first - 1])
+
+
+def assert_a_blink_does_not_move_the_tone(backend: str, path: Path, *, flag_moves: float,
+                                          within: float = 0.03) -> None:
+    """Through a blink and for 1.5 s after it the audible tone stays where it was.
+
+    Wherever the tone is not silenced by a mute it is `within` its pre-blink
+    value (0.03; measured 0.015 at most in theta_down), and while held it is
+    exactly the value from just before the hold. `flag_moves` is how far the `flag()` copy
+    must move over the same samples, so that this is known to test something:
+    0.5 where the tone follows theta (measured 0.87).
+    Once the hold lets go the tone is the `flag()` copy's, sample for sample:
+    it follows the signal again, from the same engine state.
+    """
+    s = hold_blink(path, backend)
+    at = int(BLINK_AT * FS)
+    pre = float(s["output/audio_gain"][at - 1])
+    w = _after_onset(s, 1.8)
+    audible = w["muted"] < 0.5
+    assert audible.mean() >= 0.5
+    assert np.abs(w["output/audio_gain"][audible] - pre).max() <= within
+    held = w["held"] > 0.5
+    assert (w["output/audio_gain"][held & audible] == _held_value(s)).all()
+    f = hold_blink(path, backend, src=flag_copy(path))
+    wf = _after_onset(f, 1.8)
+    assert np.abs(wf["output/audio_gain"][audible] - pre).max() >= flag_moves
+    # Released within 2 s of the blink's start (measured 1.78 s on this
+    # signal, whose silent eye band keeps the guard up longest), and from
+    # there to the end of the run the tone is the flag copy's.
+    released = at + int(2.0 * FS)
+    assert not (s["held"][released:] > 0.5).any(), "the hold did not let go"
+    free = (s["held"] < 0.5) & (s["muted"] < 0.5)
+    np.testing.assert_array_equal(s["output/audio_gain"][free], f["output/audio_gain"][free])
+
+
+def assert_held_is_up_through_a_blink_and_muted_is_not(backend: str, path: Path) -> None:
+    s = hold_blink(path, backend)
+    before = _window(s, BLINK_AT - 0.5, BLINK_AT)
+    assert not before["held"].any() and not before["muted"].any()
+    # Measured: the guard is on from 96 ms after onset on this signal.
+    during = _window(s, BLINK_AT + 0.2, BLINK_AT + 1.0)
+    assert (during["held"] > 0.5).all()
+    f = hold_blink(path, backend, src=flag_copy(path))
+    # A hold alone never sets `muted`: it reads exactly what it reads in the
+    # flag copy (never, in theta_down), which has no `held` time at all.
+    np.testing.assert_array_equal(s["muted"], f["muted"])
+    assert (during["held"] > during["muted"]).any()
+    assert not f["held"].any()
+    # The hold outlasts the guard by its 200 ms release, exactly.
+    w = _window(s, *BLINK_WINDOW)
+    eye, held = w["inhibit/eye"] > 0.5, w["held"] > 0.5
+    assert held[eye].all()
+    extra = np.flatnonzero(held)[-1] - np.flatnonzero(eye)[-1]
+    assert extra == int(0.2 * FS), extra
+
+
+def assert_a_muscle_mute_during_a_hold_still_silences(backend: str, path: Path) -> None:
+    """Zero wins: a muscle mute inside the hold cuts the tone, then the hold resumes.
+
+    The 75 Hz burst starts 0.1 s after the blink, so its mute falls inside
+    the blink's hold (measured: hold 96-1784 ms after onset, muscle mute
+    296-1444 ms). While the muscle mute and the hold are both up the tone is 0
+    and `muted` is true; when the mute lets go with the hold still up, the
+    tone comes back at the value from before the hold, not at the mute's zero.
+    """
+    s = hold_blink(path, backend, muscle=True)
+    want = _held_value(s)
+    assert want > 0.1, want
+    w = _after_onset(s, 2.5)
+    held, emg, muted = w["held"] > 0.5, w["inhibit/emg"] > 0.5, w["muted"] > 0.5
+    both = held & emg
+    assert both.sum() >= int(0.1 * FS), both.sum()
+    assert (w["output/audio_gain"][both] == 0).all()
+    assert muted[both].all()
+    after = np.zeros_like(held)
+    after[np.flatnonzero(both)[-1] + 1:] = True
+    resumed = after & held & ~muted
+    assert resumed.sum() >= int(0.2 * FS), resumed.sum()
+    assert (w["output/audio_gain"][resumed] == want).all()
+
+
+def assert_scoring_through_a_blink_is_unchanged(backend: str, path: Path, *, run=None) -> None:
+    """The hold changes what is heard, not what is scored.
+
+    On the steady test signal the reward through a blink is the `flag()`
+    copy's, sample for sample, and so is every seeded threshold. On the
+    realistic eye-band floor, where the reward is changing state when the
+    guard lets go, the two differ only inside the hold - whose 200 ms release
+    is unobservable as well - and the reward never changes state while held.
+    `run` is the realistic-floor run segment; it must leave the reward
+    changing state.
+    """
+    s, f = hold_blink(path, backend), hold_blink(path, backend, src=flag_copy(path))
+    np.testing.assert_array_equal(s["reward.event.holds"], f["reward.event.holds"])
+    assert s["_seeds"] == f["_seeds"]
+    s = eye_session(path, backend, blink_uv=100.0, run=run)
+    f = eye_session(path, backend, blink_uv=100.0, run=run, src=flag_copy(path))
+    assert s["_seeds"] == f["_seeds"]  # the guard fires in this warm-up too
+    w, wf = _window(s, WARMUP_S, WARMUP_S + 20.0), _window(f, WARMUP_S, WARMUP_S + 20.0)
+    held = w["held"] > 0.5
+    assert 0.02 <= held.mean() <= 0.5, held.mean()
+    np.testing.assert_array_equal(
+        w["reward.event.holds"][~held], wf["reward.event.holds"][~held])
+    changes = np.flatnonzero(np.diff(w["reward.event.holds"]) != 0) + 1
+    assert changes.size >= 4, "the reward never changed state - this run tests nothing"
+    assert not held[changes].any(), "the reward changed state inside a hold"
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_blink_does_not_move_the_tone(backend):
+    assert_a_blink_does_not_move_the_tone(backend, PATH, flag_moves=0.5)
+    # Nothing but the hold is involved here: no mute fires through the blink.
+    assert not _after_onset(hold_blink(PATH, backend), 1.8)["muted"].any()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_held_is_up_through_a_blink_and_muted_is_not(backend):
+    assert_held_is_up_through_a_blink_and_muted_is_not(backend, PATH)
+    assert not _window(hold_blink(PATH, backend), *BLINK_WINDOW)["muted"].any()
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_muscle_mute_during_a_hold_still_silences(backend):
+    assert_a_muscle_mute_during_a_hold_still_silences(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_scoring_through_a_blink_is_unchanged_by_the_hold(backend):
+    assert_scoring_through_a_blink_is_unchanged(backend, PATH)
+
+
+def test_the_eye_guard_is_a_hold_and_needs_ir_0_9():
+    # `hold` is what moves the wire version: an engine that does not know it
+    # refuses the file at load instead of running it with the action dropped.
+    ir = ir_to_json_obj(_ir(Q21))
+    eye = ir["inhibits"]["eye"]
+    assert (eye["action_kind"], eye["kind"]) == ("hold", "artifact")
+    assert ir["refrain_ir_version"] == "0.9"
 
 
 # --------------------------------------------------------------------------

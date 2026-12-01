@@ -168,7 +168,9 @@ KNOWN_GAPS = {
     # "AttributeError: 'NoneType' object has no attribute 'value'"; with that
     # inhibit removed, the eye guard -> "artifact inhibit action is flag, not
     # mute". With all of those removed it describes in-subset. The guard's
-    # three-stage `eye_level` derive is not itself a blocker.
+    # three-stage `eye_level` derive is not itself a blocker. (Since 1.1.0 the
+    # guard's action is `hold(release: 200 ms)`, which refrain 0.29's editor
+    # also reports as out of subset; the sequence was not re-measured.)
     "theta_down.refrain",
     #
     # `smr_consolidated_weighted` is `smr_consolidated` with the SMR reading on

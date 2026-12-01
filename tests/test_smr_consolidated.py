@@ -98,13 +98,19 @@ def test_version_is_1_2_0():
 def test_eye_guard_block_is_the_same_as_theta_down():
     # One block, lifted between files: the derive, the inhibit and both
     # controls must resolve identically in both, so a retune of one is a
-    # deliberate edit of both.
+    # deliberate edit of both. The one intended difference is the inhibit's
+    # ACTION: theta_down 1.1.0 holds the tone (`hold(release: 200 ms)`), this
+    # file still flags - here a large blink is silenced by the theta mute,
+    # which wins over a hold, so a hold would not be heard.
     def block(path):
         ir = ir_to_json_obj(resolve(refrain.parse_file(str(path)), Q21))
+        eye = dict(ir["inhibits"]["eye"])
+        action = (eye.pop("action_kind"), eye.pop("action_release_ms", None))
+        assert action == (("hold", 200.0) if path == THETA_DOWN else ("flag", None)), action
         return (
             ir["derives"]["eye_level"],
             ir["derives"]["eye_guard_level"],
-            ir["inhibits"]["eye"],
+            eye,
             ir["controls"]["eye_guard_uv"],
             ir["controls"]["eye_guard_margin"],
         )
