@@ -664,8 +664,10 @@ def test_minimum_debounce_is_the_undebounced_guard(backend, style):
     for dur, uv in ((0.2, 0.5), (1.0, 10.0)):
         both = {"guard_style": style, "emg_guard_style": style}
         a = _hbeta_burst(dur, uv, backend, settings={"guard_debounce": 0.004}, bindings=both)
-        b = _hbeta_burst(dur, uv, backend, src=_undebounced(PATH.read_text(), style),
-                         bindings=both)
+        # The un-debounced copy has both guard styles folded in by hand, so
+        # nothing in it reads those controls and Refrain >= 0.29 refuses a
+        # binding for either.
+        b = _hbeta_burst(dur, uv, backend, src=_undebounced(PATH.read_text(), style))
         shared = (set(a) & set(b)) - {"_state", "_debounce", "_seeds"}
         assert {"output/audio_gain", "inhibit/hbeta", "muted"} <= shared
         for key in sorted(shared):

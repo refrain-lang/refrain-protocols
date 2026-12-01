@@ -335,7 +335,7 @@ def test_minimum_debounce_is_the_undebounced_file(backend, style):
     undeb = _undebounced(PATH.read_text(), style)
     assert "metric    = hold_for(" not in undeb
     for theta_uv, blink_uv in ((12.0, 0.0), (1.5, 100.0)):
-        def run(src, settings):
+        def run(src, settings, styles=("guard_style", "emg_guard_style")):
             x = _signal([WARMUP, (20.0, 8.0, theta_uv, 0.5)])
             if blink_uv:
                 n = int(0.3 * FS)
@@ -343,13 +343,15 @@ def test_minimum_debounce_is_the_undebounced_file(backend, style):
                 x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
             ast = refrain.parse(src)
             ir = resolve(ast, BRAINBIT,
-                         bindings={"artifact_guard": "off", "guard_style": style,
-                                   "emg_guard_style": style},
+                         bindings={"artifact_guard": "off", **{k: style for k in styles}},
                          settings=settings)
             return _run(ir, x, backend, fine=BLINK_WINDOW)
 
         a = run(PATH.read_text(), {"guard_debounce": 0.004})
-        b = run(undeb, None)
+        # The un-debounced copy has both guard styles folded in by hand, so
+        # nothing in it reads those controls and Refrain >= 0.29 refuses a
+        # binding for either.
+        b = run(undeb, None, styles=())
         shared = (set(a) & set(b)) - {"_state", "_seeds"}
         assert {"output/audio_gain", "inhibit/theta", "inhibit/hbeta", "inhibit/emg",
                 "muted"} <= shared
