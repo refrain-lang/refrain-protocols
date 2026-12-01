@@ -64,10 +64,44 @@
     session guidance does) will now often name the eye guard the busiest
     guard - it was on 1-22% of block time on seven recordings - even though it
     never touches the tone.
-- **Engine requirement.** `smr_consolidated`, `theta_down` and
-  `smr_consolidated_weighted` need Refrain 0.28 or later (session `repeat`
-  blocks; the weighted envelope also needs 0.27). On 0.27 none of them
-  resolves - nor does `smr_consolidated` 1.1.0.
+- **`theta_down` 1.0.0 -> 1.1.0: the eye-movement guard holds the tone.** Its
+  action changes from `flag()` to `hold(release: 200 ms)` (Refrain 0.29):
+  while the guard is up, and for 200 ms after, the tone repeats the value it
+  had just before, then follows theta again. Detection, limit and every
+  other guard are unchanged. All figures are synthetic (a 0.3 s blink shape;
+  2026-12-01); no recording has been replayed through it.
+  - **A blink no longer dips the tone.** On the tests' steady signal a 100 uV
+    blink moved the tone 0.87 before and 0.012 now, held for about 1.7 s
+    (tested on both backends). On a realistic slow-activity floor the tone is
+    held about 1.0 s per 100 uV blink and the blink-caused movement still
+    heard falls from 0.79 to 0.05 (median of 20 runs).
+  - **A blink can still leave the tone frozen slightly off its pre-blink
+    level.** The guard sometimes rises after the tone has started to move,
+    and the hold then keeps that moved value: over 0.1 in 8 of 20 runs at
+    100 uV, 0.42 at worst. Blinks of about 50 uV are mostly missed, as before.
+  - **The cost: the tone does not follow theta while held.** One 100 uV
+    blink every 3 s holds the tone about 38% of the time (synthetic); quiet
+    slow activity alone, 5.6%.
+  - **Scoring:** credit is paused through a blink as before, 200 ms longer
+    per guard event (the release counts as unreadable too). Seeded thresholds
+    are unchanged.
+  - **Hosts:** the engine's `held` tap is true while the tone is held;
+    `muted` is not. An artifact indicator driven by `muted` alone shows
+    nothing during a held stretch.
+  - **Not at frontal sites.** Near the eyes the guard was measured on 91-100%
+    of the time; with a hold that means a tone frozen for nearly the whole
+    session. Nothing in the file prevents a frontal placement. Use Cz.
+  - **`smr_consolidated` and `smr_consolidated_weighted` keep `flag()`.**
+    There a large blink is silenced by the theta mute, and a mute wins over a
+    hold, so a hold would add time with the tone standing still and nothing
+    that can be heard.
+- **Engine requirement.** `theta_down` needs Refrain 0.29 or later: the eye
+  guard's `hold` compiles to IR-JSON 0.9, which a 0.28 engine refuses at
+  load. `smr_consolidated` and `smr_consolidated_weighted` need Refrain 0.28
+  or later (session `repeat` blocks; the weighted envelope also needs 0.27).
+- **Engine pin v0.28.0 → v0.29.0** (CI and `pyproject.toml`). Load-bearing:
+  `action = hold(release: ...)` is new in 0.29. 0.29 also refuses a setting
+  or binding the protocol never reads; nothing in this library relied on one.
 
 ## 0.7.0 — session length as a setting, and eyes open or closed
 

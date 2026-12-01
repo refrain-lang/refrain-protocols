@@ -4,9 +4,9 @@ Companion guide for `theta_down.refrain`.
 
 ## Status
 
-- Version 1.0.0 (new), `status = "draft"`, evidence tier `exploratory`.
-- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
-  an older engine cannot load it.
+- Version 1.1.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.29 or later (the eye guard's hold). A host on an older
+  engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
   established is how it behaves on recordings and synthetic signals, not any
   effect of training.
@@ -16,7 +16,15 @@ Companion guide for `theta_down.refrain`.
 Train 4-7 Hz theta down, with theta as the single thing the feedback follows:
 one continuous tone that grows louder as theta falls below its threshold and
 fades as theta rises. Guards cut the tone when the reading is likely to be
-muscle or fast arousal activity, and pause reward credit during blinks.
+muscle or fast arousal activity. During a blink the tone is held where it was
+and reward credit is paused.
+
+**Do not use this protocol at a frontal site (Fz, F3, F4, Fp1, Fp2).** Near
+the eyes the eye guard was measured on 91-100% of the time. Since version
+1.1.0 that guard holds the tone still while it is on, so at a frontal site the
+tone would stay frozen at one level for nearly the whole session: it would
+sound like a working session and carry no feedback. Nothing in the protocol
+checks the site or stops this. Use Cz.
 
 ## Signal path and training rule
 
@@ -52,13 +60,43 @@ One continuous tone (`audio_gain`), louder as theta falls. No chime.
 | --- | --- | --- | --- |
 | Muscle | 65-100 Hz activity (jaw, face, neck tension) | silence | 1.5x its warm-up level, held |
 | High-beta | 16-30 Hz activity | silence | 2x its warm-up level, held |
-| Eye movement | 1.3-4 Hz slow activity (blinks, eye movements) | nothing - it pauses reward credit only | 2x its warm-up level, held |
+| Eye movement | 1.3-4 Hz slow activity (blinks, eye movements) | the tone stays at the level it had, then follows theta again; reward credit is paused | 2x its warm-up level, held |
 
-During a blink the tone still dips: a blink carries real 4-7 Hz content, the
-tone follows the theta reading, and the engine cannot yet hold the tone at its
-pre-blink level. The eye guard only keeps the blink from being scored (it
-costs no reward credit). The muscle and high-beta guards wait for activity to
-last `guard_debounce` (100 ms) before cutting.
+A blink carries real 4-7 Hz content, so a tone that simply followed the theta
+reading would dip on every blink (it did, until 1.0.0). The eye guard now
+holds the tone where it was while it is on and for 200 ms after, and keeps
+the blink from being scored. What that looks like, on synthetic blinks:
+
+| | Before (1.0.0) | Now (1.1.0) |
+| --- | --- | --- |
+| Tone change through a 100 uV blink, steady test signal | 0.87 | 0.015 (tested) |
+| Blink-caused tone change still heard, realistic slow-activity floor, 100 uV (median of 20 runs / worst) | 0.79 / 0.89 | 0.05 / 0.42 |
+| Same, 200 uV | 0.88 / 0.93 | 0.02 / 0.13 |
+| Same, 50 uV | 0.65 / 0.80 | 0.29 / 0.75 |
+| Time the tone is held per 100 uV blink | none | about 1.0 s (up to 1.5 s; 1.7 s on the steady test signal) |
+| Share of time held, one 100 uV blink every 3 s | none | 39% |
+| Share of time held, quiet slow activity and no blinks | none | 5.6% |
+
+Three things to know about the hold:
+
+- **It is only as good as the guard's timing.** The tone starts to move about
+  a tenth of a second after a blink starts. If the guard rises later than
+  that, the hold keeps playing the already-moved level for the length of the
+  hold. At 100 uV this left more than 0.1 of movement in 8 of 20 runs. Small
+  blinks (about 50 uV) are mostly missed.
+- **While held, the tone carries no information.** A trainee who blinks every
+  few seconds hears a tone that is standing still more than a third of the
+  time.
+- **Silence still wins.** If the muscle or high-beta guard fires during a
+  hold the tone goes silent; when that guard lets go, the tone returns at the
+  held level.
+
+A host can tell a held tone from a silenced one: the engine reports `held`
+separately from `muted`. An artifact indicator that reads only `muted` shows
+nothing during a blink.
+
+The muscle and high-beta guards wait for activity to last `guard_debounce`
+(100 ms) before cutting.
 
 ## Controls
 
@@ -71,7 +109,7 @@ last `guard_debounce` (100 ms) before cutting.
 | `hbeta_guard_margin`, `emg_guard_margin` | 2.0, 1.5 | how far over its warm-up level a guard's reading must go to cut the tone; live |
 | `*_guard_uv` | seeded from the warm-up | the guard's base level (warm-up median); the limit is this times the margin; live |
 | `hbeta_inhibit_rate`, `artifact_strictness` | 95, 95 | adaptive style only - they do nothing in the default held style |
-| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); live |
+| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); live. A higher margin holds the tone less often and lets more blinks through. The 200 ms the hold lasts after the guard lets go is fixed in the file |
 | `guard_debounce` | 100 ms | how long an excursion must last before a guard cuts the tone; fixed when compiled |
 | `artifact_guard` | on | "off" disables the muscle guard |
 | `block_len`, `block_count` | 5 min, 4 | session length; fixed when compiled |
@@ -104,8 +142,16 @@ last `guard_debounce` (100 ms) before cutting.
   high and the guards fire less for the whole session.
 - **If the warm-up is skipped**, the limits fall back to their written
   defaults. The eye guard then sits at 11 uV, a fixed limit measured live at
-  28-59% on-time; the muscle limit and the theta threshold become very loose. Always run
-  the warm-up.
+  28-59% on-time - and the tone is held still for at least that share of the
+  session; the muscle limit and the theta threshold become very loose. Always
+  run the warm-up.
+- **If the tone seems stuck.** A tone that sits at one level while the
+  trainee's state is clearly changing is probably being held by the eye
+  guard (the host's `held` indicator, where it has one, confirms it). Check
+  for frequent blinking or eye movement, a slow wobble from an unsettled
+  contact, or a frontal placement. Raising `eye_guard_margin` releases it;
+  so does restarting with a settled warm-up. `eye_guard = "off"` removes the
+  hold, and blinks then dip the tone and are scored.
 - **On some contacts the guards fire much more.** On seven recordings from
   2026-11-30 the tone was on 70-98% of block time; on one, the muscle guard
   was on 16% of it (see the protocol header).
@@ -113,18 +159,22 @@ last `guard_debounce` (100 ms) before cutting.
   reliably only when it lifts the 65-100 Hz level to about twice its relaxed
   level; at 1.5x - the limit itself - the tone was silent only 20-38% of the
   time on two recordings, so most of a mild, steady clench gets through.
-- **Not at frontal sites.** Near the eyes, eye activity fills the theta band.
-  Measured live at Fz with eyes open (with an earlier version of the eye
-  guard): the theta reading roughly doubled, it tracked real theta much less
-  well (correlation 0.48 against 0.84 at Cz), the warm-up threshold was
-  inflated, and the eye guard was on 91-100% of the time. The eye guard only
-  pauses credit, so it cannot keep eye activity out of the tone, whatever its
-  limit. Use this protocol at Cz.
+- **Not at frontal sites: the tone would freeze.** Near the eyes, eye
+  activity fills the theta band. Measured live at Fz with eyes open (with an
+  earlier version of the eye guard): the theta reading roughly doubled, it
+  tracked real theta much less well (correlation 0.48 against 0.84 at Cz),
+  the warm-up threshold was inflated, and the eye guard was on 91-100% of the
+  time. Since 1.1.0 the guard holds the tone while it is on, so the tone
+  would stand still for nearly the whole session (this follows from the
+  measured on-time; it has not been run). Turning the eye guard off is not a
+  fix: eye activity then drives the tone. Nothing in the protocol stops a
+  frontal placement. Use this protocol at Cz.
 
 ## Recorded data and review
 
 Save the raw input and the engine's streams (`theta_envelope`, `theta_t`,
-`reward.event.holds`, `output/audio_gain`, every `inhibit/*`). Tone time,
+`reward.event.holds`, `output/audio_gain`, every `inhibit/*`, and the `held`
+tap). Time held is time the tone was not following theta. Tone time,
 interruptions and guard on-time are signal measures, not outcomes.
 `tools/guard_replay.py` replays recorder sessions through this protocol at its
 defaults and prints them.
@@ -141,8 +191,10 @@ defaults and prints them.
 Every figure in the protocol header describes signal behaviour on a small
 number of recordings from one headset, or on synthetic signals; real-recording
 figures are not reproducible from this repository (recordings are never
-committed). Muscle figures come from injected band-limited noise. Nothing here
-establishes a benefit of training.
+committed). Muscle figures come from injected band-limited noise. The hold's
+figures come from synthetic blinks on synthetic signals: no recording has
+been replayed through version 1.1.0 and no one has listened to a held tone in
+a session. Nothing here establishes a benefit of training.
 
 ## References
 
@@ -151,4 +203,6 @@ establishes a benefit of training.
 
 ## Revision history
 
+- 1.1.0 (2026-12-01): the eye guard holds the tone through a blink (it only
+  paused reward credit before, and the tone dipped). Needs Refrain 0.29.
 - 1.0.0 (2026-11-30): first version.
