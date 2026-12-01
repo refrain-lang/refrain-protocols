@@ -44,8 +44,13 @@ classifiers = [
 # older resolver refuses. The expansion happens in the resolver and IR-JSON's
 # `session.phases` stays a flat literal list, so an older CORE runs the
 # resolved protocol unchanged; again it is the resolver that has to be 0.28.
+#
+# v0.29.0 is load-bearing, and this time for the CORE as well: `theta_down`
+# gives its eye-movement guard `action = hold(release: ...)`, which an older
+# resolver refuses and which compiles to IR-JSON 0.9. A 0.28 core refuses a
+# 0.9 document at load, so resolver and core both have to be 0.29.
 dependencies = [
-  "refrain >= 0.28.0",
+  "refrain >= 0.29.0",
 ]
 
 [project.optional-dependencies]
