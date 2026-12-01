@@ -1516,11 +1516,11 @@
       "name": "theta_down",
       "draft": true,
       "meta": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "evidence": "exploratory",
         "description": "Theta (4-7 Hz) down-training on one declared-latency envelope, with a continuous tone that grows as theta falls - practitioner-selected site and thresholds",
         "title": "Theta training - continuous feedback",
-        "summary": "A tone that grows louder as 4-7 Hz theta falls below its threshold, with thresholds held from the warm-up by default. Muscle and high-beta silence the tone; blinks pause credit.",
+        "summary": "A tone that grows louder as 4-7 Hz theta falls below its threshold, with thresholds held from the warm-up by default. Muscle and high-beta silence the tone; a blink holds the tone where it was.",
         "family": "theta_down",
         "threshold_style": "selectable",
         "status": "draft",
@@ -1554,6 +1554,7 @@
           "eye_guard",
           "eye_guard_margin",
           "eye_guard_uv",
+          "eye_guard_floor_uv",
           "theta_threshold_uv"
         ]
       }
