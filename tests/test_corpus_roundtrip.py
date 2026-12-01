@@ -155,6 +155,15 @@ KNOWN_GAPS = {
     # "control kind 'duration' not renderable", the same first reason as the
     # two files above. What it would say once that one closes is not known.
     "smr_burst.refrain",
+    #
+    # `lowbeta_up_alpha_down` declares `band_envelope(..., kind: "weighted")` on
+    # all three bands, which is the reason describe_protocol reports today:
+    # "band_envelope with explicit kind not in subset". Verified at refrain
+    # v0.27.0 and v0.28.0. It closes when the editor can render an envelope's
+    # `kind`. Whether anything else about the file (a literal-latency envelope, a
+    # `dwell` with `tolerance`, a seeded voltage control per band) is in subset
+    # once that one closes was not checked.
+    "lowbeta_up_alpha_down.refrain",
 }
 # Closed by refrain-lang/refrain#39: composite_smr_theta_cz (weighted composite) and
 # hrv_resonance (passthrough / lf_envelope / auto_range / bare-ref reward) are now

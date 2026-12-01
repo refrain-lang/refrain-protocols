@@ -1,0 +1,326 @@
+// LOW-BETA UP, ALPHA DOWN - a plain three-band gate (13-15 Hz up, 8-12 Hz down,
+// 20-30 Hz guard), one electrode, default site Fz.
+//
+// WHAT IT DOES. The tone plays only while all three of these are true at the
+// same moment:
+//
+//     13-15 Hz amplitude   ABOVE its threshold   (trained up)
+//     8-12 Hz amplitude    BELOW its threshold   (trained down)
+//     20-30 Hz amplitude   BELOW its threshold   (guard)
+//
+// That is the whole rule. There is no eye guard, no drowsiness guard, no muscle
+// guard, no theta, no stages and no burst logic; the tone has no chime. If a
+// band reads high because of blinks, muscle or drowsiness, this protocol does
+// not know. Add a guard before relying on it away from a quiet, eyes-open setup.
+//
+// THE TONE. The tone is on while the rule is true and its loudness follows how
+// far 13-15 Hz sits above its threshold (the same sigmoid as the SMR files).
+// There is no requirement to hold the condition before the tone starts: a
+// earlier gated protocol with a 250 ms hold rewarded 7-10% of the time.
+// The only timing is a short de-bounce, because three narrow-band readings
+// crossing three thresholds chatter (see CHATTER below):
+//     - the rule must be true for 100 ms before the tone starts, and
+//     - a dip of up to 80 ms does not stop a tone that is already sounding.
+//   Both are literals, not controls. So the tone starts 100 ms after the rule
+//   comes true and stops 80 ms after it goes false; a longer dip stops it.
+//
+// THRESHOLDS. `threshold_style` is "baseline" by default: each of the three
+// thresholds is read off the last minute of the 2-minute muted warm-up and
+// held for the whole session (a seeded control, as in `smr_consolidated`).
+// "adaptive" instead follows each band's own last 2 minutes. A sustained rise
+// in 13-15 Hz keeps the tone on under baseline; under adaptive the bar climbs
+// to meet it.
+//
+// DIFFICULTY. One setting per band: how often that band should be on the
+// rewarded side of its threshold.
+//     13-15 Hz reward rate    80   above its threshold 80% of the time
+//     8-12 Hz held-down rate  80   below its threshold 80% of the time
+//     20-30 Hz held-down rate 85   below its threshold 85% of the time
+//   (`up_reward_pct` is stored as the percentile, 20; the recorder shows it
+//   inverted, as 80. The other two are stored and shown as is.) The three
+//   rates multiply, roughly, into the share of time the tone sounds.
+//
+// SESSION. 2 min muted warm-up, one 20 min training block, 30 s muted
+// cooldown. Fixed durations. 250 Hz or higher, AC-coupled.
+//
+// ENVELOPE DELAYS AND ACCURACY. Each band uses `band_envelope` with
+// `kind: "weighted"` (refrain 0.27 and later). A band only 2 Hz wide is slow to
+// read: the default tapered design needs 1000/bandwidth = 500 ms for 13-15 Hz
+// and measured r = 0.911 at that delay; the weighted design reaches r = 0.93
+// at about 300 ms. Measured on 7 recordings (below), against a zero-phase
+// reference envelope on the same signal, at 250 Hz:
+//
+//     band        declared   realised delay   correlation r (median / worst)
+//     13-15 Hz     256 ms        296 ms           0.925 / 0.917
+//     8-12 Hz      256 ms        256 ms           0.979 / 0.977
+//     20-30 Hz     100 ms        100 ms           0.973 / 0.971
+//
+//   Declared latency is the design input; "realised" is where the live
+//   envelope best lines up with the zero-phase one (the weighted design lags
+//   its declaration by 0-40 ms on a 2 Hz band). Refrain refuses anything
+//   under 252 ms on a 2 Hz weighted band (half a bandwidth-period); 256 ms is
+//   64 samples. The 13-15 Hz reading is therefore at the fast end of what a
+//   2 Hz band allows, and about as clean as that design gets there: a faster
+//   or cleaner reading needs a wider band (a 12.5-15.5 Hz band at 200 ms
+//   measures 216 ms and r 0.950 / 0.934, at the price of reading more of the
+//   alpha edge).
+//
+// CROSS-LEAK. A steady tone's reading in a neighbouring band, as a share of
+// the same tone's reading in its own band (weighted designs as above). The two
+// bands the rule leans on are only 1 Hz apart:
+//
+//     tone in 13-15 Hz read by 8-12 Hz:   13 Hz -23 dB (7%)   14 Hz -30 dB (3%)
+//     tone in 8-12 Hz read by 13-15 Hz:   12 Hz -20 dB (10%)  10 Hz -27.5 dB (4%)
+//
+//   A 10 Hz peak of 16 uV (about the largest 8-12 Hz bar the warm-up set on the
+//   recordings below) reads about 0.7 uV in 13-15 Hz; the 13-15 Hz bars held
+//   on those recordings were 0.9-1.4 uV. The alpha condition also has to hold,
+//   so a large alpha peak shuts the gate before its leak could open it.
+//   The tapered design is cleaner far from the band (10 Hz at -55 dB) but no
+//   cleaner close to it (12 Hz at -19 dB) and is 200 ms slower.
+//
+// CHATTER. Three narrow bands crossing three thresholds produce a tone that
+// switches often. Without any de-bounce the tone switched off 200-320 times a
+// minute on the recordings below, and the zero-phase reference envelopes
+// (no filter delay, no filter noise) switch 120-145 times a minute at the same
+// thresholds: a 2 Hz band's amplitude fluctuates at about its own bandwidth,
+// so this is the signal, not the filter. The de-bounce brings it to 59-76 a
+// minute with the tone still sounding for 39-58% of the block. That is still
+// a tone that stutters about once a second. Longer de-bounces were not taken,
+// because the rule is meant to be a plain gate.
+//
+// MEASURED REWARD TIME, default controls, thresholds from the warm-up, on 7
+// single-channel recordings (250 Hz) made on 2026-11-30, replayed through the
+// protocol on the evaluator. The signal was fed as the recorder would: 0.5 Hz
+// 4th-order Butterworth high-pass and a 60 Hz notch (Q 30), both causal. Only
+// the part after the 2-minute warm-up and up to 20 minutes counts. Not
+// reproducible from this repository (the recordings are personal data and do
+// not ship here).
+//
+//                      tone on, share of block      tone interruptions per minute
+//     baseline style        39% to 58%  (median 57%)      59 to 76   (median 71)
+//     adaptive style        48% to 54%  (median 53%)      63 to 75   (median 73)
+//
+//   The lowest figure (39%) is the one recording made at Fz; the rest were
+//   made at Cz. The blocks on these recordings run from 5 to 20 minutes.
+//
+// WHAT WAS NOT MEASURED. Nothing here says how the tone sounds or feels, how the
+// output path adds to the envelope delays above, or how this behaves in a
+// session away from these recordings. Defaults are starting points. The library
+// rule applies: general-wellness signal training, no claim about any outcome.
+
+protocol "lowbeta_up_alpha_down" {
+
+  meta {
+    version           = "1.0.0"
+    evidence          = "exploratory"
+    description       = "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode, with a high-beta (20-30 Hz) guard - a plain gate: the tone plays only while all three conditions hold"
+    title             = "Low-beta up, alpha down"
+    summary           = "A tone plays only while 13-15 Hz is above its threshold and both 8-12 Hz and 20-30 Hz are below theirs. Thresholds are set from a muted warm-up and held, or follow the signal. Nothing else is checked."
+    family            = "lowbeta_alpha"
+    threshold_style   = "selectable"
+    direction         = "composite"
+    status            = "draft"
+    modality          = "eeg"
+    eyes              = "open"
+    goals             = ["focus_attention"]
+    bands             = ["smr", "alpha", "high-beta"]
+    site              = "Fz"
+    author            = "Peak Mind"
+    citation          = "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band edges, the alpha down-train, the Fz site and the gate itself are not from that work"
+    control_ref       = "library/operant/smr_sham@1.0"
+    advanced_controls = [
+      "site",
+      "up_lo_hz", "up_hi_hz",
+      "alpha_lo_hz", "alpha_hi_hz",
+      "hbeta_lo_hz", "hbeta_hi_hz",
+      "up_threshold_uv", "alpha_threshold_uv", "hbeta_threshold_uv",
+    ]
+  }
+
+  requires {
+    coupling    = "ac"
+    sample_rate = ">= 250 Hz"
+    impedance   = "not_required"
+    markers     = "not_required"
+  }
+
+  input "raw" {
+    montage = referential(active: site, reference: amp.reference)
+  }
+
+  derive "up_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (up_lo_hz, up_hi_hz), latency: 256 ms, kind: "weighted"),
+    ]
+  }
+
+  derive "alpha_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (alpha_lo_hz, alpha_hi_hz), latency: 256 ms, kind: "weighted"),
+    ]
+  }
+
+  derive "high_beta_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (hbeta_lo_hz, hbeta_hi_hz), latency: 100 ms, kind: "weighted"),
+    ]
+  }
+
+  threshold "up_t" {
+    signal       = "up_envelope"
+    type         = threshold_style == "baseline"
+                     ? absolute(value: up_threshold_uv)
+                     : percentile(target_pct: up_reward_pct, window: 2 min)
+    live_tunable = true
+  }
+
+  threshold "alpha_t" {
+    signal       = "alpha_envelope"
+    type         = threshold_style == "baseline"
+                     ? absolute(value: alpha_threshold_uv)
+                     : percentile(target_pct: alpha_inhibit_rate, window: 2 min)
+    live_tunable = true
+  }
+
+  threshold "hbeta_t" {
+    signal       = "high_beta_envelope"
+    type         = threshold_style == "baseline"
+                     ? absolute(value: hbeta_threshold_uv)
+                     : percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+    live_tunable = true
+  }
+
+  reward {
+    event = dwell(
+      condition: all_of([
+        above("up_envelope",        "up_t"),
+        below("alpha_envelope",     "alpha_t"),
+        below("high_beta_envelope", "hbeta_t"),
+      ]),
+      duration: 100 ms,
+      tolerance: 80 ms
+    )
+    continuous = sigmoid("up_envelope" / "up_t", midpoint: 1.0, steepness: 3)
+  }
+
+  output {
+    audio_gain = reward.event.holds ? reward.continuous : 0
+  }
+
+  controls {
+    threshold_style = mode {
+      choices = ["adaptive", "baseline"]
+      default = "baseline"
+      label   = "Threshold style"
+    }
+
+    up_reward_pct = percent {
+      default      = 20
+      range        = (15, 85)
+      label        = "13-15 Hz reward rate"
+      live_tunable = true
+    }
+    alpha_inhibit_rate = percent {
+      default      = 80
+      range        = (15, 95)
+      label        = "8-12 Hz held-down rate"
+      live_tunable = true
+    }
+    hbeta_inhibit_rate = percent {
+      default      = 85
+      range        = (15, 95)
+      label        = "20-30 Hz held-down rate"
+      live_tunable = true
+    }
+
+    site = placement {
+      kind    = "active"
+      default = "Fz"
+      label   = "Training site"
+    }
+
+    up_lo_hz = frequency {
+      default      = 13 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "13-15 Hz band low edge"
+      live_tunable = false
+    }
+    up_hi_hz = frequency {
+      default      = 15 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "13-15 Hz band high edge"
+      live_tunable = false
+    }
+    alpha_lo_hz = frequency {
+      default      = 8 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Alpha band low edge"
+      live_tunable = false
+    }
+    alpha_hi_hz = frequency {
+      default      = 12 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Alpha band high edge"
+      live_tunable = false
+    }
+    hbeta_lo_hz = frequency {
+      default      = 20 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "High-beta band low edge"
+      live_tunable = false
+    }
+    hbeta_hi_hz = frequency {
+      default      = 30 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "High-beta band high edge"
+      live_tunable = false
+    }
+
+    // Seeded from the last minute of the muted warm-up, then held.
+    up_threshold_uv = voltage {
+      default      = 1.0 uV
+      range        = (0.1 uV, 10.0 uV)
+      label        = "13-15 Hz threshold"
+      live_tunable = true
+      seed = percentile {
+        from       = "up_envelope"
+        window     = 60 s
+        target_pct = up_reward_pct
+      }
+    }
+    alpha_threshold_uv = voltage {
+      default      = 6.0 uV
+      range        = (1.0 uV, 60.0 uV)
+      label        = "8-12 Hz threshold"
+      live_tunable = true
+      seed = percentile {
+        from       = "alpha_envelope"
+        window     = 60 s
+        target_pct = alpha_inhibit_rate
+      }
+    }
+    hbeta_threshold_uv = voltage {
+      default      = 3.5 uV
+      range        = (0.5 uV, 30.0 uV)
+      label        = "20-30 Hz threshold"
+      live_tunable = true
+      seed = percentile {
+        from       = "high_beta_envelope"
+        window     = 60 s
+        target_pct = hbeta_inhibit_rate
+      }
+    }
+  }
+
+  session {
+    phases = [
+      phase { name = "warmup";   duration = 120 s; output_muted = true },
+      phase { name = "block";    duration = 20 min; mode = timed_with_floor },
+      phase { name = "cooldown"; duration = 30 s;  output_muted = true },
+    ]
+  }
+}

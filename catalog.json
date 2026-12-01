@@ -1,6 +1,6 @@
 {
   "schema": "protocol-meta/1",
-  "count": 50,
+  "count": 51,
   "protocols": [
     {
       "file": "protocols/eeg/alpha_coherence.refrain",
@@ -1193,6 +1193,48 @@
         "threshold_style": "selectable",
         "feedback_style": "discrete",
         "session_shape": "staged"
+      }
+    },
+    {
+      "file": "protocols/eeg/lowbeta_up_alpha_down.refrain",
+      "name": "lowbeta_up_alpha_down",
+      "draft": true,
+      "meta": {
+        "version": "1.0.0",
+        "evidence": "exploratory",
+        "description": "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode, with a high-beta (20-30 Hz) guard - a plain gate: the tone plays only while all three conditions hold",
+        "title": "Low-beta up, alpha down",
+        "summary": "A tone plays only while 13-15 Hz is above its threshold and both 8-12 Hz and 20-30 Hz are below theirs. Thresholds are set from a muted warm-up and held, or follow the signal. Nothing else is checked.",
+        "family": "lowbeta_alpha",
+        "threshold_style": "selectable",
+        "direction": "composite",
+        "status": "draft",
+        "modality": "eeg",
+        "eyes": "open",
+        "goals": [
+          "focus_attention"
+        ],
+        "bands": [
+          "smr",
+          "alpha",
+          "high-beta"
+        ],
+        "site": "Fz",
+        "author": "Peak Mind",
+        "citation": "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band edges, the alpha down-train, the Fz site and the gate itself are not from that work",
+        "control_ref": "library/operant/smr_sham@1.0",
+        "advanced_controls": [
+          "site",
+          "up_lo_hz",
+          "up_hi_hz",
+          "alpha_lo_hz",
+          "alpha_hi_hz",
+          "hbeta_lo_hz",
+          "hbeta_hi_hz",
+          "up_threshold_uv",
+          "alpha_threshold_uv",
+          "hbeta_threshold_uv"
+        ]
       }
     },
     {
