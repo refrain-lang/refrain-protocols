@@ -29,7 +29,8 @@ from refrain.resolver import resolve  # noqa: E402
 from test_theta_down import (  # noqa: E402
     BRAINBIT, FS, Q21, WARMUP_S, _backends, _debounce_samples, _longest_run, _run, _signal,
     _undebounced, _window, assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor,
-    assert_eye_limit_is_the_warmup_median, assert_long_hbeta_crossing_cuts_and_stays_cut,
+    assert_eye_limit_is_the_warmup_median, assert_eye_margin_scales_the_limit,
+    assert_long_hbeta_crossing_cuts_and_stays_cut,
     assert_rate_moves_guard_threshold, assert_short_hbeta_crossing_does_not_cut,
 )
 
@@ -123,6 +124,29 @@ def test_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor(backend):
 @pytest.mark.parametrize("backend", _backends())
 def test_eye_guard_limit_is_the_warmup_median(backend):
     assert_eye_limit_is_the_warmup_median(backend, PATH)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_margin_scales_the_limit(backend):
+    assert_eye_margin_scales_the_limit(backend, PATH)
+
+
+def test_muscle_and_high_beta_blocks_are_the_same_as_theta_down():
+    # Like the eye block: the shared guard blocks resolve identically in both
+    # files, so a retune of one is a deliberate edit of both.
+    def blocks(path):
+        ir = ir_to_json_obj(resolve(refrain.parse_file(str(path)), Q21))
+        return (
+            [ir["derives"][d] for d in ("emg_envelope", "emg_smooth", "emg_guard_level",
+                                        "high_beta_envelope", "hbeta_guard_level")],
+            [ir["thresholds"][t] for t in ("emg_guard_t", "hbeta_guard_t")],
+            [ir["inhibits"][i] for i in ("emg", "hbeta")],
+            [ir["controls"][c] for c in ("emg_guard_margin", "emg_guard_uv", "hbeta_guard_margin",
+                                         "hbeta_guard_uv", "hbeta_inhibit_rate",
+                                         "artifact_strictness", "guard_debounce")],
+        )
+
+    assert blocks(PATH) == blocks(THETA_DOWN)
 
 
 @pytest.mark.parametrize("backend", _backends())

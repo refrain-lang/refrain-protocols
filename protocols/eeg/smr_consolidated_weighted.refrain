@@ -14,7 +14,9 @@
 //
 // WHY. Measured on seven BrainBit Flex Cz recordings (about 100 min; host
 //   0.5 Hz high-pass and 60 Hz notch first), 12-16 Hz, against a zero-phase
-//   reference envelope, median over recordings:
+//   reference envelope, median over recordings - 2026-11-30; NOT
+//   REPRODUCIBLE FROM THIS REPOSITORY (recordings are never committed; the
+//   realised delay alone is pinned, by a synthetic test):
 //
 //       reading            match (delay  delay  share of each burst   reads for a
 //                          removed)             with the tone on      10 uV 11 Hz
@@ -454,7 +456,7 @@ protocol "smr_consolidated_weighted" {
     theta_inhibit_rate = percent {
       default      = 95
       range        = (50, 95)
-      label        = "Theta inhibit rate"
+      label        = "Theta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
     low_inhibit_rate = percent {
@@ -466,7 +468,7 @@ protocol "smr_consolidated_weighted" {
     hbeta_inhibit_rate = percent {
       default      = 95
       range        = (50, 95)
-      label        = "High-beta inhibit rate"
+      label        = "High-beta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
 
@@ -479,7 +481,7 @@ protocol "smr_consolidated_weighted" {
     artifact_strictness = percent {
       default      = 95
       range        = (50, 99)
-      label        = "Artifact guard strictness"
+      label        = "Artifact guard strictness (adaptive muscle style only)"
       live_tunable = true
     }
 
@@ -522,7 +524,7 @@ protocol "smr_consolidated_weighted" {
     hbeta_guard_uv = voltage {
       default      = 6.0 uV
       range        = (0.5 uV, 50 uV)
-      label        = "High-beta limit"
+      label        = "High-beta base level (warm-up median)"
       live_tunable = true
       seed = percentile {
         from       = "high_beta_envelope"
@@ -533,7 +535,7 @@ protocol "smr_consolidated_weighted" {
     theta_guard_uv = voltage {
       default      = 10.0 uV
       range        = (1.0 uV, 60 uV)
-      label        = "Theta limit"
+      label        = "Theta base level (warm-up median)"
       live_tunable = true
       seed = percentile {
         from       = "theta_envelope"
@@ -544,7 +546,7 @@ protocol "smr_consolidated_weighted" {
     emg_guard_uv = voltage {
       default      = 5.0 uV
       range        = (0.5 uV, 100 uV)
-      label        = "Muscle limit"
+      label        = "Muscle base level (warm-up median)"
       live_tunable = true
       seed = percentile {
         from       = "emg_smooth"

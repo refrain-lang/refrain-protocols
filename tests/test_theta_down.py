@@ -337,6 +337,28 @@ def test_eye_guard_limit_is_the_warmup_median(backend):
     assert_eye_limit_is_the_warmup_median(backend, PATH)
 
 
+def assert_eye_margin_scales_the_limit(backend, path):
+    """The level the guard compares is `eye_level / eye_guard_margin`, live.
+
+    Raising the margin before start divides the level by it exactly, and the
+    guard's on-time on the realistic floor falls as the margin rises.
+    """
+    rates = {}
+    for margin in (1.2, 2.0, 4.0):
+        ir = resolve(refrain.parse_file(str(path)), BRAINBIT, bindings={"artifact_guard": "off"})
+        x = _signal([WARMUP, (20.0, 8.0, 1.5, 0.5)]) + eye_floor(len(_signal([WARMUP, (20.0, 8.0, 1.5, 0.5)])))
+        s = _run(ir, x, backend, controls={"eye_guard_margin": margin},
+                 fine=(WARMUP_S - 20.0, WARMUP_S + 20.0))
+        np.testing.assert_allclose(s["eye_guard_level"], s["eye_level"] / margin, rtol=1e-12)
+        rates[margin] = _window(s, WARMUP_S - 20.0, WARMUP_S + 20.0)["inhibit/eye"].mean()
+    assert rates[1.2] > rates[2.0] >= rates[4.0], rates
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_eye_margin_scales_the_limit(backend):
+    assert_eye_margin_scales_the_limit(backend, PATH)
+
+
 @pytest.mark.parametrize("backend", _backends())
 def test_slow_contact_wobble_does_not_fire_the_guard(backend):
     # A poorly settled contact leaves tens of uV of slow wobble between the

@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+### Added
+- **`theta_down` (new, draft).** Theta (4-7 Hz) as the single trained band, on
+  one declared-latency envelope (340 ms): a continuous tone that rises as
+  theta falls below a threshold held from the warm-up by default, a
+  de-bounce-only reward, no chime. Muscle and high-beta mutes, and the
+  eye-movement guard, as in `smr_consolidated` below.
+- **`smr_consolidated_weighted` (new, draft).** `smr_consolidated` with the SMR
+  reading on `band_envelope(kind: "weighted")` at 200 ms instead of tapered at
+  320 ms; every other block is identical (held so by a test).
+
+### Changed
+- **`smr_consolidated` 1.1.0 -> 1.2.0. What changes for existing users** (all
+  at default settings; the replay-corpus figures in its header are 1.1.0's and
+  are marked so):
+  - **Theta now cuts the tone.** The theta guard was a `flag()` that paused
+    credit (it did nothing in a protocol with no duration criterion); it is
+    now `mute(release: 200 ms)`, so a large theta excursion silences the tone.
+  - **Guard limits are held from the warm-up by default.** High-beta, theta
+    and muscle compare against the warm-up median of their own reading times
+    a margin (2.0, 3.0, 1.5), held for the session, instead of a 2-minute
+    rolling percentile. The tone can now stay silent for as long as a held
+    limit stays crossed; raise the margin or the base level, or switch the
+    style to "adaptive", to release it. New controls `guard_style` (high-beta
+    and theta) and `emg_guard_style` (muscle), default "baseline"; per-guard
+    `*_guard_margin` and seeded `*_guard_uv` base levels. In held style the
+    inhibit-rate controls and `artifact_strictness` do nothing (their labels
+    now say so).
+  - **The muscle guard reads 65-100 Hz,** a smoothed (200 ms) declared-latency
+    envelope, instead of `bandpower` over 50-100 Hz in 100 ms windows. The band
+    excludes the mains frequency; a 50-100 Hz reading latched live on the
+    notch's residue.
+  - **High-beta and theta mutes are debounced** (`guard_debounce`, 100 ms): a
+    crossing must last that long before it cuts the tone.
+  - **Eye-movement guard added, on by default:** a flag that freezes reward
+    credit during blinks (it does not touch the tone); limit 2x the warm-up
+    level of its slow-wave reading.
+  - **Drowsiness guard added, OFF by default** (`drowsy_guard`): a held limit
+    on a 30 s average of theta; tuned on one session.
+
 ## 0.7.0 — session length as a setting, and eyes open or closed
 
 ### Added

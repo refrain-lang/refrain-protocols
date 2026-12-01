@@ -8,6 +8,18 @@
 //   excursions instead of pausing credit, and there is an eye-movement guard
 //   (see FIVE GUARDS and EYE-MOVEMENT GUARD below).
 //
+// REAL-RECORDING FIGURES ARE NOT REPRODUCIBLE FROM THIS REPOSITORY: recordings
+//   are never committed, and no test pins them (the tests pin only synthetic
+//   behaviour). Where each comes from: the replay-corpus table below - 13
+//   recordings, measured at 1.1.0; the theta-flag figures under FIVE GUARDS -
+//   one live session, 2026-11-30; the GUARD DEBOUNCE tables - 2 BrainBit Flex
+//   Cz recordings, 2026-11-30; every table and figure under GUARD LIMITS
+//   (muscle, all current defaults, burst onset) - the same 2 recordings with
+//   injected noise, 2026-11-30; the 50-100 Hz latch - one live session,
+//   2026-11-30; the eye guard's frontal-site figures - one live session,
+//   2026-11-30; the DROWSINESS GUARD table - one drowsy session and the same 2
+//   recordings, 2026-11-30.
+//
 // WHAT IT MEASURES, on the real evaluator over the file-I/O replay corpus
 //   (n=13 recordings, 4 min each, Rust backend, default controls). MEASURED AT
 // 1.1.0, NOT RE-MEASURED: 1.2.0 turns the theta guard into a mute and adds the
@@ -163,17 +175,30 @@
 //   On a steady contact (synthetic: the warm-up equal to the blocks) the tone
 //   is silent 0.0% of the time with the held 1.5 default, 5.5% rolling, and
 //   30.4% held at 1.1 (tested in bands).
-//   Why held 1.5: the lowest margin with bursts caught on both recordings,
-//   clean on-time at most about 3%, a steady contact under 5% silent, and 50%
-//   headroom between the warm-up level and the trip point. 1.3 has the headroom
-//   but 3.9% clean on-time on one recording; 1.1 cuts a third of a steady
-//   session. THE COST: sustained muscle activity that lifts the band about half
-//   above its relaxed level is held cut only 25-60% of the time on one
-//   recording and 6-35% on the other - partial, though unlike the rolling style
-//   it does not fade to nothing. NOT CAUGHT: tension that lifts the 65-100 Hz
-//   level by less than about half; anything on a contact whose floor is high.
-//   Every muscle figure here comes from injected band-limited noise; no
-//   recording of real sustained tension has been tested.
+//   Why held 1.5: the lowest of the margins measured (1.1, 1.2, 1.3, 1.5, 1.7,
+//   2.0) with bursts caught on both recordings, clean on-time at most about 3%,
+//   a steady contact under 5% silent, and at least 30% headroom between the
+//   warm-up level and the trip point (1.5 gives 50%). 1.3 has the headroom but
+//   3.9% clean on-time on one recording; 1.1 cuts a third of a steady session.
+//   SUSTAINED MUSCLE ACTIVITY, honestly: the sustained injection in the table
+//   above lifts the relaxed level to exactly 1.5x - the trip point itself - so
+//   it is cut about half the time by construction, not because the guard misses
+//   it. Measured at sizes clearly above the limit (60 s of injected 70-90 Hz
+//   noise; tone silent over the 60 s, rec 1 / rec 2):
+//
+//     level reached (x relaxed)    1.5 (the limit)   1.75       2.0
+//     tone silent                  38% / 20%         90% / 75%  99% / 97%
+//
+//   So a sustained lift to twice the relaxed level is reliably cut (also tested
+//   on a synthetic signal: at least 99% held over 30 s), 1.75x mostly. NOT
+//   CAUGHT: muscle activity that lifts the 65-100 Hz level by less than about
+//   three quarters; anything on a contact whose floor is high. Every muscle
+//   figure here comes from injected band-limited noise; no recording of real
+//   sustained tension has been tested.
+//   Controls that do nothing at the defaults: `hbeta_inhibit_rate`,
+//   `theta_inhibit_rate` and `artifact_strictness` set only the adaptive
+//   style's rolling percentile; in the default held style they are inert (their
+//   labels say so).
 //   Effective onset for a burst: about 200 ms from its start to the tone
 //   cutting (median on both recordings; range 30-360 ms) - envelope, 200 ms
 //   smoothing and 100 ms debounce together.
@@ -789,7 +814,7 @@ protocol "smr_consolidated" {
     theta_inhibit_rate = percent {
       default      = 95
       range        = (50, 95)
-      label        = "Theta inhibit rate"
+      label        = "Theta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
     low_inhibit_rate = percent {
@@ -801,7 +826,7 @@ protocol "smr_consolidated" {
     hbeta_inhibit_rate = percent {
       default      = 95
       range        = (50, 95)
-      label        = "High-beta inhibit rate"
+      label        = "High-beta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
 
@@ -814,7 +839,7 @@ protocol "smr_consolidated" {
     artifact_strictness = percent {
       default      = 95
       range        = (50, 99)
-      label        = "Artifact guard strictness"
+      label        = "Artifact guard strictness (adaptive muscle style only)"
       live_tunable = true
     }
 
@@ -857,7 +882,7 @@ protocol "smr_consolidated" {
     hbeta_guard_uv = voltage {
       default      = 6.0 uV
       range        = (0.5 uV, 50 uV)
-      label        = "High-beta limit"
+      label        = "High-beta base level (warm-up median)"
       live_tunable = true
       seed = percentile {
         from       = "high_beta_envelope"
@@ -868,7 +893,7 @@ protocol "smr_consolidated" {
     theta_guard_uv = voltage {
       default      = 10.0 uV
       range        = (1.0 uV, 60 uV)
-      label        = "Theta limit"
+      label        = "Theta base level (warm-up median)"
       live_tunable = true
       seed = percentile {
         from       = "theta_envelope"
@@ -879,7 +904,7 @@ protocol "smr_consolidated" {
     emg_guard_uv = voltage {
       default      = 5.0 uV
       range        = (0.5 uV, 100 uV)
-      label        = "Muscle limit"
+      label        = "Muscle base level (warm-up median)"
       live_tunable = true
       seed = percentile {
         from       = "emg_smooth"

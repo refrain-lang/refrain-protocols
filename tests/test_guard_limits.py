@@ -5,7 +5,7 @@ muscle guard (both) - compares its envelope with a limit:
 
 - `guard_style = "baseline"` (default): the MEDIAN of the guard's envelope over
   the warm-up, seeded once and then HELD, times a per-guard margin
-  (`<guard>_guard_margin`: high-beta 2.0, theta 3.0, muscle 1.1). The margin
+  (`<guard>_guard_margin`: high-beta 2.0, theta 3.0, muscle 1.5). The margin
   divides the envelope (`<guard>_guard_level`), because the engine takes no
   expression as a limit. The muscle envelope is smoothed (200 ms) first.
 - `guard_style = "adaptive"`: the guard's own 2-minute rolling percentile, as
@@ -346,3 +346,33 @@ def test_adaptive_style_is_the_rolling_percentile_arrangement(name, backend):
     assert {"output/audio_gain", "muted", "inhibit/hbeta", "inhibit/emg"} <= shared
     for key in sorted(shared):
         np.testing.assert_array_equal(a[key], b[key], err_msg=key)
+
+
+@pytest.mark.parametrize("backend", _backends())
+@pytest.mark.parametrize("name", FILES)
+def test_mains_residue_does_not_move_the_muscle_reading(name, backend):
+    # The muscle band is 65-100 Hz so it excludes the mains frequency. Live, a
+    # 50-100 Hz detector latched on what the host's ~2 Hz-wide 60 Hz notch
+    # leaves behind. Here: an un-notched 5 uV 50 Hz line (a 50 Hz region with
+    # a 60 Hz notch) plus 2 uV of 60 Hz whose amplitude wobbles by half at
+    # 0.5 Hz (sidebands a notch does not remove). The smoothed muscle reading
+    # moves by under 10% (measured 3.4%), and the guard never trips on it. On
+    # a 50-100 Hz band the same residue lifts it 49% and trips it 27% of the
+    # time.
+    # A realistic 65-100 Hz floor (about 2 uV, as on real recordings): on the
+    # test signal's own 0.3 uV floor even a filter's far skirt would dominate.
+    x = _signal([WARMUP, (30.0, 8.0, 1.5, 0.5)])
+    x += np.random.default_rng(9).normal(0.0, 3.5, len(x))
+    t = np.arange(len(x)) / FS
+    hum = 5.0 * np.sin(2 * np.pi * 50.0 * t)
+    hum += 2.0 * (1 + 0.5 * np.sin(2 * np.pi * 0.5 * t)) * np.sin(2 * np.pi * 60.0 * t)
+    run = t >= WARMUP_S  # the warm-up stays clean, so a reading of hum shows
+    ir = _ir(name)
+    clean = _run(ir, x, backend)
+    humm = x.copy()
+    humm[run] += hum[run]
+    noisy = _run(ir, humm, backend, fine=(WARMUP_S, WARMUP_S + 30.0))
+    r = slice(int((WARMUP_S + 2) * FS), None)
+    ratio = np.median(noisy["emg_smooth"][r]) / np.median(clean["emg_smooth"][r])
+    assert ratio < 1.10, ratio
+    assert not _window(noisy, WARMUP_S, WARMUP_S + 30.0)["inhibit/emg"].any()
