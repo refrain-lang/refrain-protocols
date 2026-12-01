@@ -1,0 +1,511 @@
+# Copyright 2026 Refrain Protocols Authors.
+"""Gates for lowbeta_up_alpha_down_volume.refrain: the gate sibling as a volume.
+
+`lowbeta_up_alpha_down` switches a tone on and off. This file's `audio_gain` is
+continuous instead: a score that rises as 13-15 Hz goes above its threshold,
+times a score that rises as 8-12 Hz goes below its own, both read from
+envelopes averaged over about a second. 20-30 Hz is a guard that mutes, and a
+65-100 Hz muscle guard is there but off. These tests pin:
+
+- the wiring (envelopes, the two averaging stages, the session, what is visible);
+- the volume, on synthetic signals whose answer is known by construction, on
+  BOTH evaluator backends: it rises with 13-15 Hz, rises as 8-12 Hz falls, is
+  the product of the two scores, and never reaches zero because a band flickers;
+- the guards: the debounce before the mute, the release after it, the muscle
+  guard off unless asked for;
+- the smoothing: how much the volume moves from one tenth of a second to the
+  next on a noisy signal, and how long a sustained change takes to arrive;
+- the thresholds: held in the default style, moving in the other;
+- the scoring event and the optional chime.
+
+They say nothing about EEG. The header's figures come from replaying recordings
+that do not ship here.
+
+As in the sibling's tests, a seeded control that never gets its seed fails
+closed and mutes the session, so every test runs the real two-minute warm-up.
+Where a test needs known thresholds it pins them with `set_control` right after
+the seed has fired.
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+refrain = pytest.importorskip("refrain")
+sg = pytest.importorskip("scipy.signal")
+from refrain.amp_profile import load_amp_profile  # noqa: E402
+from refrain.eval_ import Evaluator  # noqa: E402
+from refrain.ir_json import ir_to_json_obj  # noqa: E402
+from refrain.resolver import resolve  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+PATH = ROOT / "protocols" / "eeg" / "lowbeta_up_alpha_down_volume.refrain"
+_PROFILES = Path(refrain.__file__).parent / "amp_profiles"
+Q21 = load_amp_profile(str(_PROFILES / "q21.json"))
+BRAINBIT = load_amp_profile(str(_PROFILES / "brainbit_flex.json"))
+FS = 250
+WARMUP_S = 120
+
+# What the file declares. A change to either side has to change both.
+ENVELOPES = {
+    "up_envelope": ((13.0, 15.0), 256.0),
+    "alpha_envelope": ((8.0, 12.0), 256.0),
+    "high_beta_envelope": ((20.0, 30.0), 100.0),
+}
+SMOOTH_MS = [400.0, 400.0]     # two exponential averages in a row, each trained band
+STEEPNESS = 6.0                # of both scores
+DEBOUNCE = int(0.100 * FS)     # samples a guard's level must stay over its limit
+RELEASE = int(0.200 * FS)      # samples the mute outlasts the excursion
+
+# Thresholds pinned for the rule tests, in microvolts. The 20-30 Hz limit is
+# the pinned base level times the default margin: 1.0 x 3 = 3 uV.
+UP_T, ALPHA_T, HBETA_BASE = 2.0, 6.0, 1.0
+PINS = {"up_threshold_uv": UP_T, "alpha_threshold_uv": ALPHA_T, "hbeta_guard_uv": HBETA_BASE}
+
+
+def _backends() -> list[str]:
+    return ["python"] + (["rust"] if importlib.util.find_spec("refrain_core") else [])
+
+
+def _ir(amp=BRAINBIT, bindings=None):
+    return resolve(refrain.parse_file(str(PATH)), amp, bindings=bindings)
+
+
+def _json(amp=Q21, bindings=None) -> dict:
+    return ir_to_json_obj(_ir(amp, bindings))
+
+
+def _named(call: dict) -> dict:
+    return {a["name"]: a["value"] for a in call["args"] if a.get("name")}
+
+
+def _ms(node: dict) -> float:
+    v = float(node["value"] if node["node"] == "number" else node["default"])
+    return v * 1000.0 if node.get("unit") == "s" else v
+
+
+def _sig(z):
+    return 1.0 / (1.0 + np.exp(-z))
+
+
+# --------------------------------------------------------------------------
+# synthetic input
+# --------------------------------------------------------------------------
+def _signal(seconds, tones=(), seed=0, noise=0.3):
+    """White noise at 0.3 uV plus steady tones given as (Hz, uV)."""
+    n = int(seconds * FS)
+    t = np.arange(n) / FS
+    x = noise * np.random.default_rng(seed).standard_normal(n)
+    for hz, uv in tones:
+        x = x + uv * np.sin(2 * np.pi * hz * t)
+    return x
+
+
+def _band_noise(seconds, band, rms, seed):
+    """Gaussian noise confined to `band`: its envelope wanders the way a rhythm's does."""
+    n = int(seconds * FS)
+    sos = sg.butter(4, band, "band", fs=FS, output="sos")
+    y = sg.sosfilt(sos, np.random.default_rng(seed).standard_normal(n + 5 * FS))[5 * FS:]
+    return y / np.sqrt(np.mean(y ** 2)) * rms
+
+
+def _rhythms(seconds, seed, up=1.5, alpha=4.0):
+    """Two wandering rhythms, 13-15 Hz and 8-12 Hz, over weak white noise."""
+    return (_band_noise(seconds, (13.0, 15.0), up, seed)
+            + _band_noise(seconds, (8.0, 12.0), alpha, seed + 100)
+            + _signal(seconds, seed=seed + 200))
+
+
+def _warmup(seed=1):
+    # Something for the seeds to read: a little of every band.
+    return _signal(WARMUP_S, [(14.0, 1.5), (10.0, 4.0), (25.0, 1.5)], seed=seed)
+
+
+def _run(block, *, backend="rust", warm=None, bindings=None, pins=PINS, amp=BRAINBIT):
+    """Warm-up then block, stepped like a host.
+
+    Returns (streams, block_start_sample, events), events as (sample, channel).
+    `pins=None` leaves the thresholds where the warm-up seeded them.
+    """
+    if backend == "rust" and "rust" not in _backends():
+        backend = "python"
+    ir = _ir(amp, bindings)
+    chans = tuple(sorted(amp.channel_names()))
+    ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=chans,
+                        backend=backend, record_streams=True)
+    ev.start()
+    col = [c.upper() for c in chans].index("FZ")
+    x = np.concatenate([_warmup() if warm is None else warm, block])
+    X = np.zeros((len(x), len(chans)))
+    X[:, col] = x
+    out: dict[str, list[np.ndarray]] = {}
+    events: list[tuple[int, str]] = []
+    step, start = FS // 10, WARMUP_S * FS
+    for k in range(0, len(x) - step + 1, step):
+        for e in ev.step_chunk(X[k: k + step]):
+            if e.kind == "event":
+                events.append((int(round(e.timestamp_s * FS)), e.channel))
+        for name, v in ev.last_streams().items():
+            out.setdefault(name, []).append(np.asarray(v, dtype=float))
+        if pins and k + step == start + step:
+            # The seed has fired by now. Pin the thresholds so the volume is tested
+            # against known numbers rather than whatever the warm-up produced.
+            for name, uv in pins.items():
+                ev.set_control(name, uv)
+    return {k: np.concatenate(v) for k, v in out.items()}, start, events
+
+
+def _settled_volume(block, **kw) -> float:
+    """Mean volume over the last third of the block."""
+    s, start, _ = _run(block, **kw)
+    g = s["output/audio_gain"][start:]
+    return float(g[-len(g) // 3:].mean())
+
+
+def _runs(mask):
+    """(first index, length) of each run of True."""
+    d = np.diff(np.r_[0, mask.astype(int), 0])
+    a, b = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+    return list(zip(a.tolist(), (b - a).tolist()))
+
+
+# --------------------------------------------------------------------------
+# wiring
+# --------------------------------------------------------------------------
+def test_resolves_and_runs_at_250_hz_on_both_backends_with_the_default_site():
+    for amp in (Q21, BRAINBIT):
+        j = ir_to_json_obj(_ir(amp))
+        assert _named(j["inputs"]["raw"]["montage"])["active"]["value"] == "Fz"
+    for backend in _backends():
+        s, start, _ = _run(_signal(10.0), backend=backend)
+        assert len(s["raw"]) == start + 10 * FS
+
+
+def test_the_two_backends_agree_on_every_stream_that_matters():
+    # Wandering rhythms and a burst of 25 Hz, so the volume moves and the guard cuts.
+    block = _rhythms(40.0, seed=3, up=2.5, alpha=6.0)
+    block[20 * FS: 22 * FS] += 8.0 * np.sin(2 * np.pi * 25.0 * np.arange(2 * FS) / FS)
+    runs = {b: _run(block, backend=b)[0] for b in _backends()}
+    if len(runs) < 2:
+        pytest.skip("refrain_core wheel not built in this environment")
+    py, rs = runs["python"], runs["rust"]
+    for name in ("up_smooth", "alpha_smooth", "hbeta_guard_level", "up_t", "alpha_t",
+                 "hbeta_guard_t", "output/audio_gain"):
+        np.testing.assert_allclose(py[name], rs[name], rtol=1e-6, atol=1e-9, err_msg=name)
+    assert np.array_equal(py["reward.event.holds"] > 0, rs["reward.event.holds"] > 0)
+    g = py["output/audio_gain"][WARMUP_S * FS:]
+    assert np.ptp(g) > 0.5 and (g == 0).any() and (py["reward.event.holds"] > 0).any(), \
+        "the agreement is vacuous unless the volume moves, the guard cuts and the event holds"
+
+
+def test_the_three_envelopes_are_the_gate_siblings():
+    ir = _json()
+    for name, (band, latency) in ENVELOPES.items():
+        args = _named(ir["derives"][name]["expression"])
+        assert args["kind"]["value"] == "weighted", name
+        assert _ms(args["latency"]) == latency, name
+        assert [e["default"] for e in args["band"]["elements"]] == list(band), name
+
+
+def _smooth_chain(expr: dict) -> tuple[list[float], str]:
+    """The `smooth` time constants applied, outermost last, and the stream they start from."""
+    taus: list[float] = []
+    while expr.get("callee") == "smooth":
+        taus.append(_ms(_named(expr)["tau"]))
+        expr = expr["args"][0]["value"]
+    return taus[::-1], expr["target"]
+
+
+def test_each_trained_band_is_averaged_twice_before_anything_reads_it():
+    ir = _json()
+    for smooth, envelope in (("up_smooth", "up_envelope"), ("alpha_smooth", "alpha_envelope")):
+        taus, source = _smooth_chain(ir["derives"][smooth]["expression"])
+        assert taus == SMOOTH_MS, smooth
+        assert source == f"derive/{envelope}", smooth
+    # The thresholds and their warm-up seeds read the averaged envelopes too.
+    assert ir["thresholds"]["up_t"]["signal"] == "derive/up_smooth"
+    assert ir["thresholds"]["alpha_t"]["signal"] == "derive/alpha_smooth"
+    text = PATH.read_text()
+    for control, stream in (("up_threshold_uv", "up_smooth"), ("alpha_threshold_uv", "alpha_smooth")):
+        seed = text.split(f"{control} = voltage", 1)[1].split("seed = percentile", 1)[1].split("}", 1)[0]
+        assert f'"{stream}"' in seed, control
+
+
+def test_one_output_is_always_bound_and_the_chime_is_the_only_other():
+    ir = _json()
+    assert set(ir["output"]) == {"audio_gain", "audio_chime"}
+    assert set(ir["inhibits"]) == {"hbeta", "emg"}
+
+
+def test_session_is_two_minutes_muted_one_twenty_minute_block_and_a_cooldown():
+    ph = _json()["session"]["phases"]
+    assert [(p["name"], p["duration_ms"], p["output_muted"]) for p in ph] == [
+        ("warmup", 120_000.0, True),
+        ("block", 1_200_000.0, False),
+        ("cooldown", 30_000.0, True),
+    ]
+
+
+def test_visible_settings_are_threshold_style_and_one_rate_per_trained_band():
+    text = PATH.read_text()
+    adv = text.split("advanced_controls", 1)[1].split("]", 1)[0]
+    declared = {
+        line.split("=")[0].strip()
+        for line in text.split("controls {", 1)[1].split("session {", 1)[0].splitlines()
+        if "= " in line and line.startswith("    ") and not line.startswith("     ")
+    }
+    visible = {c for c in declared if f'"{c}"' not in adv}
+    assert visible == {"threshold_style", "up_reward_pct", "alpha_inhibit_rate"}
+
+
+# --------------------------------------------------------------------------
+# the volume
+# --------------------------------------------------------------------------
+# 13-15 Hz at twice its threshold, 8-12 Hz at a third of its own: both on target.
+ON = [(14.0, 4.0), (10.0, 2.0)]
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_volume_rises_with_the_low_beta(backend):
+    levels = [_settled_volume(_signal(20.0, [(14.0, uv), (10.0, 2.0)]), backend=backend)
+              for uv in (1.0, 1.5, 2.0, 2.5, 3.0, 4.0)]
+    assert all(b > a + 0.03 for a, b in zip(levels, levels[1:])), levels
+    assert levels[0] < 0.1 and levels[-1] > 0.9, levels
+    # At the threshold the up score is one half, and the down score is about 1.
+    assert abs(levels[2] - 0.5) < 0.08, levels
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_volume_rises_as_alpha_falls(backend):
+    levels = [_settled_volume(_signal(20.0, [(14.0, 4.0), (10.0, uv)]), backend=backend)
+              for uv in (12.0, 8.0, 6.0, 5.0, 4.0, 2.0)]
+    assert all(b > a + 0.03 for a, b in zip(levels, levels[1:])), levels
+    assert levels[0] < 0.1 and levels[-1] > 0.9, levels
+    assert abs(levels[2] - 0.5) < 0.08, levels
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_either_band_off_target_pulls_the_volume_down(backend):
+    assert _settled_volume(_signal(20.0, ON), backend=backend) > 0.9
+    assert _settled_volume(_signal(20.0, [(14.0, 0.8), (10.0, 2.0)]), backend=backend) < 0.05
+    assert _settled_volume(_signal(20.0, [(14.0, 4.0), (10.0, 14.0)]), backend=backend) < 0.05
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_volume_is_the_product_of_the_two_scores(backend):
+    s, start, _ = _run(_rhythms(60.0, seed=4, up=2.5, alpha=6.0), backend=backend)
+    sl = slice(start + 2 * FS, None)
+    up = _sig(STEEPNESS * (s["up_smooth"][sl] / s["up_t"][sl] - 1.0))
+    down = _sig(STEEPNESS * (s["alpha_t"][sl] / s["alpha_smooth"][sl] - 1.0))
+    g = s["output/audio_gain"][sl]
+    np.testing.assert_allclose(g, up * down, rtol=1e-6, atol=1e-9)
+    # Not vacuous: each score moves on its own, and the product is under both.
+    assert np.ptp(up) > 0.5 and np.ptp(down) > 0.5
+    assert (g <= np.minimum(up, down) + 1e-12).all()
+    assert abs(np.corrcoef(up, down)[0, 1]) < 0.5
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_band_flicker_alone_never_cuts_the_volume_to_zero(backend):
+    # Rhythms that hover at their thresholds: the raw envelopes cross them many
+    # times a minute, which is what made the gate sibling's tone stop and start.
+    s, start, _ = _run(_rhythms(120.0, seed=5, up=2.2, alpha=6.5), backend=backend)
+    sl = slice(start + 2 * FS, None)
+    crossings = (len(_runs(s["up_envelope"][sl] > UP_T)) + len(_runs(s["alpha_envelope"][sl] < ALPHA_T)))
+    assert crossings > 200, "the signal has to flicker for this to mean anything"
+    g = s["output/audio_gain"][sl]
+    assert g.min() > 0.0
+    assert np.ptp(g) > 0.5, "and the volume has to be moving, not parked"
+
+
+# --------------------------------------------------------------------------
+# the guards
+# --------------------------------------------------------------------------
+def _guard_block(seed=6):
+    """Both bands on target, with bursts of 25 Hz from 76 ms to 2 s long.
+
+    The guard reads 20-30 Hz through a 200 ms average, so a burst has to last
+    about 80 ms before its level crosses the limit at all; the lengths here are
+    chosen to put excursions on both sides of the 100 ms debounce.
+    """
+    block = _signal(80.0, ON, seed=seed)
+    for k, d in enumerate((0.076, 0.08, 0.084, 0.088, 0.092, 0.10, 0.12, 0.20, 0.50, 1.0, 2.0)):
+        a, m = int((5 + 6 * k) * FS), int(d * FS)
+        block[a: a + m] += 12.0 * np.sin(2 * np.pi * 25.0 * np.arange(m) / FS)
+    return block
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_high_beta_guard_mutes_after_the_debounce_and_releases(backend):
+    s, start, _ = _run(_guard_block(), backend=backend)
+    over = (s["hbeta_guard_level"] > s["hbeta_guard_t"])[start:]
+    silent = (s["output/audio_gain"] == 0.0)[start:]
+    excursions, mutes = _runs(over), _runs(silent)
+    short = [(a, n) for a, n in excursions if n < DEBOUNCE]
+    long_ = [(a, n) for a, n in excursions if n >= DEBOUNCE]
+    assert len(short) >= 3 and len(long_) >= 5, excursions  # the signal must exercise both sides
+    # An excursion shorter than the debounce does not cut the volume at all.
+    for a, n in short:
+        assert not silent[a: a + n + RELEASE].any(), (a, n)
+    # A longer one cuts it once the debounce has run, for as long as the level
+    # stays over, and for the release after that.
+    assert len(mutes) == len(long_), (mutes, long_)
+    for (a, n), (ma, mn) in zip(long_, mutes):
+        assert ma == a + DEBOUNCE - 1, (a, n, ma, mn)
+        assert ma + mn == a + n + RELEASE, (a, n, ma, mn)
+    # And with the limit pinned at 3 uV, the limit is the base level times the margin.
+    assert np.allclose(s["hbeta_guard_t"][start + FS:], HBETA_BASE)
+    np.testing.assert_allclose(s["hbeta_guard_level"][start + FS:], s["hbeta_smooth"][start + FS:] / 3.0)
+
+
+def test_high_beta_guard_limit_follows_its_margin():
+    # The same bursts, with the limit raised far out of reach: nothing is cut.
+    assert _json()["controls"]["hbeta_guard_margin"]["default"]["value"] == 3.0
+    s, start, _ = _run(_guard_block(), pins={**PINS, "hbeta_guard_margin": 20.0})
+    assert (s["output/audio_gain"][start + 2 * FS:] > 0).all()
+
+
+def _muscle_block(seed=7):
+    block = _signal(30.0, ON, seed=seed)
+    a, m = 10 * FS, 4 * FS
+    block[a: a + m] += 10.0 * np.sin(2 * np.pi * 80.0 * np.arange(m) / FS)
+    return block, slice(a + FS, a + m)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_muscle_guard_is_off_by_default_and_mutes_when_switched_on(backend):
+    block, burst = _muscle_block()
+    s, start, _ = _run(block, backend=backend)
+    assert (s["output/audio_gain"][start:][burst] > 0.5).all(), "off: 80 Hz does not touch the volume"
+    s, start, _ = _run(block, backend=backend, bindings={"artifact_guard": "on"},
+                       pins={**PINS, "emg_guard_uv": 1.0})
+    g = s["output/audio_gain"][start:]
+    assert (g[burst] == 0.0).all(), "on: the volume is cut for the burst"
+    assert (g[burst.stop + FS:] > 0.5).all() and (g[2 * FS: burst.start - FS] > 0.5).all()
+
+
+# --------------------------------------------------------------------------
+# the smoothing
+# --------------------------------------------------------------------------
+def test_volume_moves_at_most_a_tenth_per_tenth_of_a_second_nine_times_in_ten():
+    # Two wandering rhythms with the same statistics through the warm-up and
+    # the block, thresholds where the warm-up seeds them. The header's target:
+    # the 90th percentile of the change between samples taken every 100 ms is at
+    # most 0.10, while the volume still uses most of its range.
+    for seed in (11, 12, 13):
+        x = _rhythms(WARMUP_S + 180.0, seed=seed)
+        s, start, _ = _run(x[WARMUP_S * FS:], warm=x[: WARMUP_S * FS], pins=None)
+        g = s["output/audio_gain"][start + 2 * FS:]
+        change = np.abs(np.diff(g[:: FS // 10]))
+        assert np.percentile(change, 90) <= 0.10, (seed, np.percentile(change, 90))
+        p10, p90 = np.percentile(g, [10, 90])
+        assert p10 < 0.2 and p90 > 0.6, (seed, p10, p90)
+
+
+def test_a_sustained_change_in_both_bands_reaches_the_volume_within_about_a_second():
+    # Both bands off target, then both on target at once and held.
+    block = np.concatenate([_signal(15.0, [(14.0, 1.0), (10.0, 9.0)], seed=1),
+                            _signal(15.0, [(14.0, 4.0), (10.0, 3.0)], seed=2)])
+    s, start, _ = _run(block)
+    g = s["output/audio_gain"][start:]
+    before, after = g[10 * FS: 15 * FS].mean(), g[-5 * FS:].mean()
+    assert before < 0.05 and after > 0.9
+    half = int(np.argmax(g[15 * FS:] >= (before + after) / 2.0)) / FS
+    assert 0.6 <= half <= 1.1, half
+
+
+# --------------------------------------------------------------------------
+# thresholds: held in the default style, moving in the other
+# --------------------------------------------------------------------------
+def _sustained_rise(style):
+    """Wandering rhythms through the warm-up, then 13-15 Hz at twice that level for four minutes."""
+    warm = _rhythms(WARMUP_S, seed=21)
+    block = _rhythms(240.0, seed=22, up=3.0)
+    return _run(block, warm=warm, bindings={"threshold_style": style}, pins=None)
+
+
+def test_default_style_holds_the_thresholds_where_the_warm_up_put_them():
+    s, start, _ = _sustained_rise("baseline")
+    for name, pct in (("up_t", 28), ("alpha_t", 75)):
+        t = s[name][start + FS:]
+        assert np.ptp(t) == 0.0, f"{name} must not move after the warm-up"
+        smooth = s[name.replace("_t", "_smooth")][(WARMUP_S - 60) * FS: WARMUP_S * FS]
+        want = np.percentile(smooth, pct)
+        assert abs(t[0] - want) <= 0.05 * want, (name, t[0], want)
+    assert np.ptp(s["hbeta_guard_t"][start + FS:]) == 0.0
+    # A sustained rise therefore keeps the volume up.
+    assert s["output/audio_gain"][-60 * FS:].mean() > 0.6
+
+
+def test_adaptive_style_follows_the_signal_so_the_bar_climbs_to_meet_the_rise():
+    held, start, _ = _sustained_rise("baseline")
+    s, start, _ = _sustained_rise("adaptive")
+    assert s["up_t"][-1] > 1.6 * s["up_t"][start + FS]
+    assert s["output/audio_gain"][-60 * FS:].mean() < held["output/audio_gain"][-60 * FS:].mean() - 0.2
+
+
+def test_the_default_style_is_baseline():
+    text = PATH.read_text()
+    assert 'default = "baseline"' in text.split("threshold_style = mode", 1)[1].split("}", 1)[0]
+
+
+# --------------------------------------------------------------------------
+# scoring and the optional chime
+# --------------------------------------------------------------------------
+def _held(block, **kw) -> float:
+    s, start, _ = _run(block, **kw)
+    h = s["reward.event.holds"][start:]
+    return float((h[len(h) // 2:] > 0).mean())
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_the_scoring_event_holds_only_while_both_bands_are_on_target(backend):
+    assert _held(_signal(20.0, ON), backend=backend) > 0.95
+    assert _held(_signal(20.0, [(14.0, 1.0), (10.0, 2.0)]), backend=backend) == 0.0
+    assert _held(_signal(20.0, [(14.0, 4.0), (10.0, 12.0)]), backend=backend) == 0.0
+
+
+def test_the_scoring_event_does_not_hold_while_the_high_beta_guard_is_over_its_limit():
+    assert _held(_signal(20.0, ON + [(25.0, 12.0)])) == 0.0
+
+
+def test_the_scoring_event_uses_the_gate_siblings_timing():
+    ev = _named(_json()["reward"]["event"])
+    assert _ms(ev["duration"]) == 304.0
+    assert _ms(ev["tolerance"]) == 300.0
+
+
+def _on_off_block():
+    """Both bands on target for 6 s, off for 6 s, five times."""
+    return np.concatenate([_signal(6.0, tones, seed=k)
+                           for k in range(5) for tones in (ON, [(14.0, 0.8), (10.0, 2.0)])])
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_no_chime_by_default_and_one_per_onset_when_switched_on(backend):
+    _, _, events = _run(_on_off_block(), backend=backend)
+    assert events == []
+    s, start, events = _run(_on_off_block(), backend=backend, bindings={"chime": "on"})
+    assert [c for _, c in events] == ["audio_chime"] * 5, events
+    # Each lands on the sample the scoring event comes true (the event's state
+    # in the first chunk of the block predates the pinned thresholds; skip it).
+    onsets = [start + a for a, _ in _runs(s["reward.event.holds"][start:] > 0) if a > FS // 10]
+    assert [t for t, _ in events] == onsets, (events, onsets)
+
+
+def test_the_chime_does_not_repeat_until_the_condition_has_been_false_for_a_second():
+    # On target, a gap of under a second, on target again, a long gap, on target:
+    # the scoring event comes true three times, the chime sounds twice.
+    off = [(14.0, 0.2), (10.0, 2.0)]
+    block = np.concatenate([_signal(d, tones, seed=k) for k, (d, tones) in enumerate(
+        [(1.0, off), (6.0, ON), (1.0, off), (6.0, ON), (6.0, off), (6.0, ON)])])
+    s, start, events = _run(block, bindings={"chime": "on"})
+    held = s["reward.event.holds"][start + FS // 2:] > 0
+    onsets = [start + FS // 2 + a for a, _ in _runs(held)]
+    gaps = [n for _, n in _runs(~held)][1:]      # the two stretches between the three
+    assert len(onsets) == 3, onsets
+    assert len(gaps) == 2 and gaps[0] < FS < gaps[1], gaps  # one under a second, one over
+    assert [t for t, _ in events] == [onsets[0], onsets[2]], (events, onsets)

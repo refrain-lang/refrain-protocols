@@ -1,0 +1,534 @@
+// LOW-BETA UP, ALPHA DOWN - VOLUME. The gate sibling `lowbeta_up_alpha_down`
+// as a continuous volume: 13-15 Hz up, 8-12 Hz down, 20-30 Hz as a guard, one
+// electrode, default site Fz.
+//
+// WHY THIS EXISTS. The gate sibling plays its tone only while three conditions
+// hold at once, so the tone starts and stops. Replayed on the recordings
+// below it stopped 20-28 times a minute and, sampled ten times a second, its
+// loudness changed by 0.40 or more one time in ten. This file drives the same
+// `audio_gain` output with a level that swells and fades instead, so it can
+// carry a tone or set the loudness of the trainee's own music.
+//
+// WHAT IT DOES.
+//
+//     volume = up score x down score
+//
+//     up score     0..1, rises as 13-15 Hz goes ABOVE its threshold
+//     down score   0..1, rises as 8-12 Hz goes BELOW its threshold
+//
+//   Each score is the library's sigmoid on envelope over threshold (as in
+//   `smr_consolidated` and `theta_down`): 0.5 at the threshold, steepness 6.
+//   With both bands exactly at their thresholds the volume is 0.25; with
+//   either band well off target it is near 0 whatever the other does; it is
+//   near 1 only when both are well on target. It is never exactly 0 because a
+//   band moved: only a guard, or the muted warm-up and cooldown, silence it.
+//
+// SMOOTHING. The scores do not read the raw envelopes. Each trained band's
+// envelope goes through two 400 ms exponential averages in a row (`up_smooth`,
+// `alpha_smooth`), and the thresholds, their warm-up seeds, the scores and the
+// scoring event all read those. A 2 Hz band's amplitude fluctuates at about
+// its own bandwidth; unsmoothed, the product of the two scores changed by 0.6
+// between samples 100 ms apart one time in ten. Measured on the recordings
+// below (seed rates 30 / 70, steepness 6; computed from the envelopes the
+// engine produced, sampled every 20 ms, then the chosen row confirmed by
+// replaying the protocol itself):
+//
+//     averaging        added delay    volume, 10th/50th/90th    change per 100 ms,
+//                      to half        percentile (recording 5)  90th pct (rec 5 / worst)
+//     none               0.00 s        0.03 / 0.39 / 0.98          0.61 / 0.65
+//     1 x 400 ms         0.28 s        0.08 / 0.34 / 0.78          0.18 / 0.18
+//     1 x 1000 ms        0.69 s        0.10 / 0.31 / 0.59          0.080 / 0.088
+//     1 x 1400 ms        0.97 s        0.10 / 0.29 / 0.53          0.057 / 0.066
+//     2 x 300 ms         0.50 s        0.08 / 0.33 / 0.72          0.105 / 0.117
+//     2 x 400 ms         0.67 s        0.09 / 0.33 / 0.67          0.074 / 0.086   <- chosen
+//     2 x 500 ms         0.84 s        0.10 / 0.31 / 0.62          0.055 / 0.066
+//     2 x 600 ms         1.01 s        0.10 / 0.31 / 0.58          0.044 / 0.053
+//
+//   The target was a 90th-percentile change of at most about 0.10 per 100 ms
+//   with a sustained change still arriving within about a second. 2 x 400 ms
+//   is the shortest that meets the first on every recording. Two stages
+//   rather than one of 1000 ms (the same delay): the volume keeps more of its
+//   range and has no corners. Averaging the envelopes rather than the product
+//   of the scores: a derive cannot read a threshold, so a smoothed product
+//   could only follow held thresholds and the adaptive style would be lost;
+//   measured, the two orders came out close (recording 1, 2 x 400 ms, 90th-
+//   percentile change over the 10th-to-90th percentile span: smoothed product
+//   0.038 over 0.35; smoothed envelopes 0.067 over 0.51).
+//
+//   STEEPNESS 6, not the 3 of the SMR files, because an averaged envelope
+//   moves over a narrower span than a raw one. At 2 x 400 ms, 30 / 70 (median of the
+//   five recordings, 10th/50th/90th percentile of the volume; worst
+//   90th-percentile change): 3 gives 0.18/0.34/0.58 and 0.048; 6 gives
+//   0.10/0.38/0.79 and 0.086; 8 gives 0.06/0.39/0.87 and 0.106.
+//
+// DELAY. From a step in both bands at once (synthetic, through the recorder's
+// input filters) to the volume reaching half its change: 1.12 s rising,
+// 0.76-0.78 s falling. The gate sibling, same signal: 0.66-0.70 s to start,
+// 0.40-0.44 s to stop. Rising is slower than falling because the product
+// needs both scores up but only one down.
+//
+// THRESHOLDS. `threshold_style` is "baseline" by default: each band's
+// threshold is read off the last minute of the 2-minute muted warm-up and held
+// for the whole session (a seeded control, as in the sibling). "adaptive"
+// follows each band's own last 2 minutes instead, so the volume re-centres:
+// a sustained improvement stops being louder after a couple of minutes.
+//
+// DIFFICULTY. One setting per trained band, the sibling's names and defaults:
+// how often that band's averaged envelope should be on the rewarded side.
+//     13-15 Hz reward rate    72   above its threshold 72% of the time
+//     8-12 Hz held-down rate  75   below its threshold 75% of the time
+//   (`up_reward_pct` is stored as the percentile, 28; the recorder shows it
+//   inverted.) Raising either rate lowers that bar and lifts the typical
+//   volume: at 50 / 50 the median volume on the recordings below was 0.18,
+//   at 40 / 60 0.25, at 28 / 75 0.41, at 20 / 80 0.51.
+//
+// THE 20-30 HZ GUARD. A mute, not part of the product: once the 20-30 Hz
+// level has been over its limit for 100 ms (`guard_debounce`) the volume is
+// cut to 0, and it comes back 200 ms after the level falls under the limit.
+// The limit is the warm-up median of the level times `hbeta_guard_margin`
+// (3), held; built as `smr_consolidated` builds its guards. It stays held in
+// the adaptive threshold style. Two things differ from the sibling's use of
+// this band, both by measurement:
+//   - The guard reads the sibling's 100 ms envelope through a 200 ms
+//     exponential average. Unaveraged, that envelope crosses a 2x limit so
+//     often that the mute alone cut the volume 24-26 times a minute (11-12%
+//     of the time) on quiet recordings - the chopping this file is for. With
+//     the average, at 2x: 2.7-3.6 a minute, 3%.
+//   - The margin is 3, not `smr_consolidated`'s 2: 0.7-1.0 mutes a minute and
+//     under 1% of the time on the quiet recordings, none on two of them.
+//   Share of the block muted / mutes per minute, by margin (worked out from
+//   the engine's level, read every 20 ms; the 3x column is within 0.2
+//   points and 0.5 a minute of the engine's own mute on every recording):
+//
+//     recording                1.5x        2x         3x         4x        6x
+//     1  Cz                  15% / 18    3% / 3.6   0.8% / 1.0  0.1% / 0.3   0
+//     3  Cz                   4% / 7        0          0           0         0
+//     4  Cz, noisy            6% / 11    0.1% / 0.2    0           0         0
+//     5  Fz, trained part    12% / 14    3% / 2.7   0.3% / 0.7     0         0
+//     2  Pz, eyes closed     25% / 19   12% / 5.7   7.5% / 3.3  5.5% / 2.3  3.7% / 1.5
+//     5  Fz, paused part     97% / 1.7  95% / 2.0   90% / 10    77% / 19   48% / 30
+//
+//   The last row is the stretch of recording 5 in which the live feedback was
+//   paused: 20-30 Hz sat at a median 5.5 times its warm-up level (90th
+//   percentile 9 times) and 65-100 Hz at 4-12 times, so muscle, not rhythm.
+//   The guard keeps the volume off for 90% of it, and where the level hovers
+//   near the limit it lets short stretches through (10 a minute). Getting
+//   under 5% muted there would take a margin of about 12; in between, a
+//   larger margin makes it chatter more, not less.
+//
+// MUSCLE GUARD (`artifact_guard`, OFF by default). The 65-100 Hz mute of
+// `smr_consolidated`: a 50 ms envelope, a 200 ms average, the same debounce
+// and release, limit = warm-up median x `emg_guard_margin`. Its margin is 4
+// here, not 1.5. On the low-noise amplifier of recording 5 the warm-up median
+// was 0.67 uV, and 1.5 times that is crossed constantly: 21% of the quiet
+// part muted, 13 mutes a minute (2x: 9%, 4.7; 3x: 3.7%, 3.4; 4x: 1.6%, 1.7).
+// On the four Flex recordings the warm-up median was 2.9-15 uV (the
+// amplifier's own noise) and 4x is almost never reached, so there the guard
+// needs a lower margin to do anything; the setting is live. Replayed on
+// recording 5, off / on at 4x: quiet part muted 0.3% / 1.7%, 0.7 / 2.0 mutes a
+// minute; paused part muted 90% / 94%, 10.9 / 5.4 mutes a minute.
+//
+// SCORING AND THE CHIME. `reward.event` is for statistics: true while both
+// averaged bands are on the rewarded side of their thresholds and neither
+// guard's level is over its limit, with the sibling's timing (304 ms to
+// start, dips up to 300 ms forgiven). It held 39-52% of the block. Nothing
+// sounds on it by default. `chime = "on"` adds one chime each time that
+// condition comes true, and not again until it has been false for 1 s:
+// 9.5-10.7 a minute on these recordings. A mode cannot switch an event
+// output, so the chime is its own `dwell_rearm` with one extra term whose
+// limit the mode pins out of reach ("off") or at zero ("on").
+//
+// SESSION. 2 min muted warm-up, one 20 min training block, 30 s muted
+// cooldown, as the sibling. Fixed durations. 250 Hz or higher, AC-coupled.
+//
+// ENVELOPES. The sibling's three, unchanged: `band_envelope`, `kind:
+// "weighted"`, 13-15 Hz and 8-12 Hz declared at 256 ms (realised 296 and 256
+// ms), 20-30 Hz at 100 ms. Its header has their accuracy and cross-leak.
+//
+// MEASURED, default controls, thresholds held from the warm-up, on five
+// single-channel recordings (250 Hz) replayed through the recorder's own
+// runner on the Rust engine: 0.5 Hz high-pass and 60 Hz notch as the recorder
+// applies them, 20 ms steps. Only the block counts. Recordings 1, 3 and 4 are
+// a dry-electrode headband at Cz (4 has five times the broadband level of the
+// others); 2 is the same headband at Pz, eyes closed, with movement; 5 is a
+// second amplifier at Fz, of which only block minutes 0-3 are quiet (the
+// rest is the paused stretch above). Not reproducible from this repository
+// (the recordings are personal data and do not ship here). Volume sampled
+// every 100 ms for the change figures.
+//
+//                                   this file                gate sibling
+//     volume above 0.05              89-99% of the block       46-63% (tone on)
+//     volume, 10th percentile        0.04-0.15                 0
+//             median                 0.32-0.45                 0-0.44
+//             90th percentile        0.72-0.84                 0.97-0.99
+//     change per 100 ms, 90th pct    0.077-0.087               0.40-0.45
+//       largest, away from a mute    0.23-0.33                 1.0
+//     cuts to 0 per minute           0-3.3, all guard mutes    20-28
+//     muted by the 20-30 Hz guard    0-0.8% (7.4% rec. 2)      no guard
+//     scoring event holds            39-52%                    46-63%
+//
+//   (Recording 5 is counted by its quiet part. Over its whole block, paused
+//   stretch included: volume above 0.05 33% of the time, muted 66%.)
+//   Adaptive style, same recordings: volume above 0.05 91-99%, median
+//   0.40-0.44, 90th-percentile change 0.077-0.087.
+//   The gate sibling in adaptive style on the quiet part of recording 5
+//   stopped 26.5 times a minute; the live session it was recorded in, in that
+//   style, logged 25-27.
+//
+// WHAT WAS NOT MEASURED. How it sounds or feels, as a tone or on music; what
+// the output path adds (the recorder's renderer has its own 50 ms attack and
+// 300 ms release on top of everything here); whether the recorder renders
+// the optional chime for this file; and any session away from these five
+// recordings, three of them from one headband at one site. The synthetic
+// tests pin the arithmetic, not the experience. Defaults are starting
+// points. The library rule applies: general-wellness signal training, no
+// claim about any outcome.
+
+protocol "lowbeta_up_alpha_down_volume" {
+
+  meta {
+    version           = "1.0.0"
+    evidence          = "exploratory"
+    description       = "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it"
+    title             = "Low-beta up, alpha down - volume"
+    summary           = "A volume that swells as 13-15 Hz rises above its threshold and 8-12 Hz falls below its own, and fades as either goes the other way. It can drive a tone or the level of the trainee's own music. Thresholds are set from a muted warm-up and held, or follow the signal. High 20-30 Hz activity silences it; a muscle guard is available and off by default."
+    family            = "lowbeta_alpha"
+    threshold_style   = "selectable"
+    direction         = "composite"
+    status            = "draft"
+    modality          = "eeg"
+    eyes              = "open"
+    goals             = ["focus_attention"]
+    bands             = ["smr", "alpha", "high-beta"]
+    site              = "Fz"
+    author            = "Peak Mind"
+    citation          = "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band edges, the alpha down-train, the Fz site and the continuous volume are not from that work"
+    control_ref       = "library/operant/smr_sham@1.0"
+    advanced_controls = [
+      "site",
+      "up_lo_hz", "up_hi_hz",
+      "alpha_lo_hz", "alpha_hi_hz",
+      "hbeta_lo_hz", "hbeta_hi_hz",
+      "up_threshold_uv", "alpha_threshold_uv",
+      "hbeta_guard_margin", "hbeta_guard_uv",
+      "artifact_guard", "emg_guard_margin", "emg_guard_uv",
+      "guard_debounce",
+      "chime",
+    ]
+  }
+
+  requires {
+    coupling    = "ac"
+    sample_rate = ">= 250 Hz"
+    impedance   = "not_required"
+    markers     = "not_required"
+  }
+
+  input "raw" {
+    montage = referential(active: site, reference: amp.reference)
+  }
+
+  // The three readings of the gate sibling, unchanged.
+  derive "up_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (up_lo_hz, up_hi_hz), latency: 256 ms, kind: "weighted"),
+    ]
+  }
+
+  derive "alpha_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (alpha_lo_hz, alpha_hi_hz), latency: 256 ms, kind: "weighted"),
+    ]
+  }
+
+  derive "high_beta_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (hbeta_lo_hz, hbeta_hi_hz), latency: 100 ms, kind: "weighted"),
+    ]
+  }
+
+  // What the volume reads: each trained band's envelope through two 400 ms
+  // exponential averages in a row (see SMOOTHING in the header). The
+  // thresholds, their warm-up seeds and the reward all read these, not the
+  // raw envelopes, so "above its threshold" means the same thing everywhere.
+  derive "up_smooth" {
+    from = "up_envelope"
+    pipeline = [ smooth(tau: 400 ms), smooth(tau: 400 ms) ]
+  }
+
+  derive "alpha_smooth" {
+    from = "alpha_envelope"
+    pipeline = [ smooth(tau: 400 ms), smooth(tau: 400 ms) ]
+  }
+
+  threshold "up_t" {
+    signal       = "up_smooth"
+    type         = threshold_style == "baseline"
+                     ? absolute(value: up_threshold_uv)
+                     : percentile(target_pct: up_reward_pct, window: 2 min)
+    live_tunable = true
+  }
+
+  threshold "alpha_t" {
+    signal       = "alpha_smooth"
+    type         = threshold_style == "baseline"
+                     ? absolute(value: alpha_threshold_uv)
+                     : percentile(target_pct: alpha_inhibit_rate, window: 2 min)
+    live_tunable = true
+  }
+
+  // 20-30 Hz guard: a debounced mute against a limit held from the warm-up,
+  // as `smr_consolidated` builds its guards. The 100 ms envelope swings too
+  // fast to feed a mute directly (see THE 20-30 HZ GUARD in the header), so
+  // the guard reads it through a 200 ms exponential average, the way that
+  // file's muscle guard reads its own. The level is divided by the margin
+  // because the engine does not accept an expression as a limit.
+  derive "hbeta_smooth" {
+    from = "high_beta_envelope"
+    pipeline = [ smooth(tau: 200 ms) ]
+  }
+  derive "hbeta_guard_level" {
+    formula = "hbeta_smooth" / hbeta_guard_margin
+  }
+  threshold "hbeta_guard_t" {
+    signal = "hbeta_guard_level"
+    type   = absolute(value: hbeta_guard_uv)
+  }
+  inhibit "hbeta" {
+    metric    = hold_for(condition: above("hbeta_guard_level", "hbeta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
+  }
+
+  // Muscle guard, OFF by default: the 65-100 Hz smoothed-envelope mute of
+  // `smr_consolidated`. `artifact_guard = "off"` pins the limit where it
+  // cannot trip.
+  derive "emg_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (65 Hz, 100 Hz), latency: 50 ms),
+    ]
+  }
+  derive "emg_smooth" {
+    from = "emg_envelope"
+    pipeline = [ smooth(tau: 200 ms) ]
+  }
+  derive "emg_guard_level" {
+    formula = "emg_smooth" / emg_guard_margin
+  }
+  threshold "emg_guard_t" {
+    signal = "emg_guard_level"
+    type   = absolute(value: artifact_guard == "on" ? emg_guard_uv : 1000000000 uV)
+  }
+  inhibit "emg" {
+    metric    = hold_for(condition: above("emg_guard_level", "emg_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
+  }
+
+  // Optional chime (`chime`, off by default). An event output cannot be
+  // switched by a mode directly, so the chime has its own dwell with one
+  // extra term that a mode can make impossible: "off" pins this limit where
+  // `up_smooth` cannot reach it, the way `artifact_guard` pins the muscle
+  // limit; "on" puts it at zero, where the term is always true.
+  threshold "chime_gate_t" {
+    signal = "up_smooth"
+    type   = absolute(value: chime == "on" ? 0 uV : 1000000000 uV)
+  }
+
+  reward {
+    // For scoring only: true while both bands are on the rewarded side of
+    // their thresholds and neither guard's level is over its limit, with the
+    // gate sibling's timing. Nothing sounds on it unless `chime` is on.
+    event = dwell(
+      condition: all_of([
+        above("up_smooth",          "up_t"),
+        below("alpha_smooth",       "alpha_t"),
+        below("hbeta_guard_level",  "hbeta_guard_t"),
+        below("emg_guard_level",    "emg_guard_t"),
+      ]),
+      duration: 304 ms,
+      tolerance: 300 ms
+    )
+    // The volume: an "up" score times a "down" score, each the library's
+    // sigmoid on envelope over threshold (0.5 at the threshold).
+    continuous = sigmoid("up_smooth" / "up_t", midpoint: 1.0, steepness: 6)
+               * sigmoid("alpha_t" / "alpha_smooth", midpoint: 1.0, steepness: 6)
+  }
+
+  output {
+    audio_gain = reward.continuous
+    // Silent unless `chime` is "on": one chime each time the scoring
+    // condition comes true, and not again until it has been false for 1 s.
+    audio_chime = dwell_rearm(
+      condition: all_of([
+        above("up_smooth",          "up_t"),
+        below("alpha_smooth",       "alpha_t"),
+        below("hbeta_guard_level",  "hbeta_guard_t"),
+        below("emg_guard_level",    "emg_guard_t"),
+        above("up_smooth",          "chime_gate_t"),
+      ]),
+      duration: 304 ms,
+      rearm: 1 s,
+      tolerance: 300 ms
+    )
+  }
+
+  controls {
+    threshold_style = mode {
+      choices = ["adaptive", "baseline"]
+      default = "baseline"
+      label   = "Threshold style"
+    }
+
+    up_reward_pct = percent {
+      default      = 28
+      range        = (15, 85)
+      label        = "13-15 Hz reward rate"
+      live_tunable = true
+    }
+    alpha_inhibit_rate = percent {
+      default      = 75
+      range        = (15, 95)
+      label        = "8-12 Hz held-down rate"
+      live_tunable = true
+    }
+
+    site = placement {
+      kind    = "active"
+      default = "Fz"
+      label   = "Training site"
+    }
+
+    up_lo_hz = frequency {
+      default      = 13 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "13-15 Hz band low edge"
+      live_tunable = false
+    }
+    up_hi_hz = frequency {
+      default      = 15 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "13-15 Hz band high edge"
+      live_tunable = false
+    }
+    alpha_lo_hz = frequency {
+      default      = 8 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Alpha band low edge"
+      live_tunable = false
+    }
+    alpha_hi_hz = frequency {
+      default      = 12 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Alpha band high edge"
+      live_tunable = false
+    }
+    hbeta_lo_hz = frequency {
+      default      = 20 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "High-beta band low edge"
+      live_tunable = false
+    }
+    hbeta_hi_hz = frequency {
+      default      = 30 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "High-beta band high edge"
+      live_tunable = false
+    }
+
+    // Seeded from the last minute of the muted warm-up, then held.
+    up_threshold_uv = voltage {
+      default      = 1.5 uV
+      range        = (0.1 uV, 10.0 uV)
+      label        = "13-15 Hz threshold"
+      live_tunable = true
+      seed = percentile {
+        from       = "up_smooth"
+        window     = 60 s
+        target_pct = up_reward_pct
+      }
+    }
+    alpha_threshold_uv = voltage {
+      default      = 5.0 uV
+      range        = (1.0 uV, 60.0 uV)
+      label        = "8-12 Hz threshold"
+      live_tunable = true
+      seed = percentile {
+        from       = "alpha_smooth"
+        window     = 60 s
+        target_pct = alpha_inhibit_rate
+      }
+    }
+
+    // --- 20-30 Hz guard ---
+    hbeta_guard_margin = number {
+      default      = 3
+      range        = (1.0, 20)
+      label        = "High-beta limit (x warm-up median)"
+      live_tunable = true
+    }
+    hbeta_guard_uv = voltage {
+      default      = 2.5 uV
+      range        = (0.5 uV, 50 uV)
+      label        = "High-beta base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "hbeta_smooth"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+
+    // --- Muscle guard (off by default) ---
+    artifact_guard = mode {
+      choices = ["off", "on"]
+      default = "off"
+      label   = "Muscle guard (65-100 Hz)"
+    }
+    emg_guard_margin = number {
+      default      = 4
+      range        = (1.0, 20)
+      label        = "Muscle limit (x warm-up median)"
+      live_tunable = true
+    }
+    emg_guard_uv = voltage {
+      default      = 3.0 uV
+      range        = (0.1 uV, 100 uV)
+      label        = "Muscle base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "emg_smooth"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+
+    // --- Optional chime (see `output`) ---
+    chime = mode {
+      choices = ["off", "on"]
+      default = "off"
+      label   = "Chime when both bands come on target"
+    }
+
+    // How long a guard's level must stay over its limit before the mute
+    // cuts the volume. Resolve-time only.
+    guard_debounce = duration {
+      default      = 100 ms
+      range        = (4 ms, 300 ms)
+      label        = "Guard debounce"
+      live_tunable = false
+    }
+  }
+
+  session {
+    phases = [
+      phase { name = "warmup";   duration = 120 s; output_muted = true },
+      phase { name = "block";    duration = 20 min; mode = timed_with_floor },
+      phase { name = "cooldown"; duration = 30 s;  output_muted = true },
+    ]
+  }
+}

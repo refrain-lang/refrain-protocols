@@ -1,6 +1,6 @@
 {
   "schema": "protocol-meta/1",
-  "count": 53,
+  "count": 54,
   "protocols": [
     {
       "file": "protocols/eeg/alpha_coherence.refrain",
@@ -1234,6 +1234,54 @@
           "up_threshold_uv",
           "alpha_threshold_uv",
           "hbeta_threshold_uv"
+        ]
+      }
+    },
+    {
+      "file": "protocols/eeg/lowbeta_up_alpha_down_volume.refrain",
+      "name": "lowbeta_up_alpha_down_volume",
+      "draft": true,
+      "meta": {
+        "version": "1.0.0",
+        "evidence": "exploratory",
+        "description": "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it",
+        "title": "Low-beta up, alpha down - volume",
+        "summary": "A volume that swells as 13-15 Hz rises above its threshold and 8-12 Hz falls below its own, and fades as either goes the other way. It can drive a tone or the level of the trainee's own music. Thresholds are set from a muted warm-up and held, or follow the signal. High 20-30 Hz activity silences it; a muscle guard is available and off by default.",
+        "family": "lowbeta_alpha",
+        "threshold_style": "selectable",
+        "direction": "composite",
+        "status": "draft",
+        "modality": "eeg",
+        "eyes": "open",
+        "goals": [
+          "focus_attention"
+        ],
+        "bands": [
+          "smr",
+          "alpha",
+          "high-beta"
+        ],
+        "site": "Fz",
+        "author": "Peak Mind",
+        "citation": "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band edges, the alpha down-train, the Fz site and the continuous volume are not from that work",
+        "control_ref": "library/operant/smr_sham@1.0",
+        "advanced_controls": [
+          "site",
+          "up_lo_hz",
+          "up_hi_hz",
+          "alpha_lo_hz",
+          "alpha_hi_hz",
+          "hbeta_lo_hz",
+          "hbeta_hi_hz",
+          "up_threshold_uv",
+          "alpha_threshold_uv",
+          "hbeta_guard_margin",
+          "hbeta_guard_uv",
+          "artifact_guard",
+          "emg_guard_margin",
+          "emg_guard_uv",
+          "guard_debounce",
+          "chime"
         ]
       }
     },

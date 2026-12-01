@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Added
+- **`lowbeta_up_alpha_down_volume`** (draft). The gate below as a continuous
+  volume, for a tone or for the level of the trainee's own music: `audio_gain`
+  is a score that rises as 13-15 Hz goes above its threshold times a score that
+  rises as 8-12 Hz goes below its own, both read from envelopes averaged over
+  two 400 ms stages, so it swells and fades instead of switching. 20-30 Hz is a
+  debounced mute against a limit held from the warm-up (3x the median, read
+  through a 200 ms average); a 65-100 Hz muscle guard and a chime are there and
+  off by default. Same envelopes, session, threshold styles and rate controls
+  as the gate. Replayed on five recordings the volume was above 0.05 for 89-99%
+  of the block and changed by 0.077-0.087 per 100 ms at the 90th percentile
+  (the gate: tone on 46-63%, 0.40-0.45, 20-28 stops a minute); a step in both
+  bands reaches half its effect in 1.1 s rising, 0.8 s falling. Companion guide
+  and design note included; listed in `KNOWN_GAPS` of the editor round-trip
+  test.
 - **`lowbeta_up_alpha_down`** (draft). A plain three-band gate on one electrode,
   default Fz: the tone plays only while 13-15 Hz is above its threshold and
   8-12 Hz and 20-30 Hz are below theirs. Three weighted `band_envelope`s

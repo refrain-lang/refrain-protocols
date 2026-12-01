@@ -186,6 +186,14 @@ KNOWN_GAPS = {
     # `dwell` with `tolerance`, a seeded voltage control per band) is in subset
     # once that one closes was not checked.
     "lowbeta_up_alpha_down.refrain",
+    #
+    # `lowbeta_up_alpha_down_volume` is that file as a continuous volume. The
+    # reason describe_protocol reports today is "control kind 'duration' not
+    # renderable" (its `guard_debounce`), verified at refrain v0.29.0. Behind
+    # it sit, not checked one at a time: the same `kind: "weighted"` envelopes,
+    # a reward that is a product of two sigmoids, `hold_for` inhibit metrics,
+    # and a `dwell_rearm` on `audio_chime`.
+    "lowbeta_up_alpha_down_volume.refrain",
 }
 # Closed by refrain-lang/refrain#39: composite_smr_theta_cz (weighted composite) and
 # hrv_resonance (passthrough / lf_envelope / auto_range / bare-ref reward) are now
