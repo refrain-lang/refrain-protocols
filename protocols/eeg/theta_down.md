@@ -1,0 +1,129 @@
+# Theta training - continuous feedback
+
+Companion guide for `theta_down.refrain`.
+
+## Status
+
+- Version 1.0.0 (new), `status = "draft"`, evidence tier `exploratory`.
+- Untested in training: no one has trained on this protocol. What is
+  established is how it behaves on recordings and synthetic signals, not any
+  effect of training.
+
+## Purpose
+
+Train 4-7 Hz theta down, with theta as the single thing the feedback follows:
+one continuous tone that grows louder as theta falls below its threshold and
+fades as theta rises. Guards cut the tone when the reading is likely to be
+muscle or fast arousal activity, and pause reward credit during blinks.
+
+## Signal path and training rule
+
+- Input: one active site (`site`, default Cz) against the amplifier's
+  reference. The host removes the electrode offset and mains hum before the
+  engine (it must: an offset leaks into the theta reading).
+- Theta reading: a 4-7 Hz envelope with a declared delay of 340 ms
+  (`theta_latency`; the band's floor is 334 ms).
+- Threshold: held at a level from the warm-up by default
+  (`threshold_style = "baseline"`), or a 2-minute rolling percentile
+  (`"adaptive"`).
+- Reward: credited whenever theta is below threshold (a 4 ms de-bounce, no
+  duration criterion).
+- Tone: `sigmoid(threshold / theta, midpoint 1, steepness 3)` - half volume
+  at the threshold, about 0.95 at half the threshold.
+- Guards: muscle (65-100 Hz), high-beta (16-30 Hz), eye movement. No theta or
+  8-12 Hz guard.
+
+## Session flow
+
+1. Warm-up, 2 minutes, silent. The theta threshold and every held guard limit
+   come from this period. It must be relaxed and still: jaw loose, face
+   still, eyes open and steady, a settled contact.
+2. `block_count` blocks of `block_len` (default 4 x 5 minutes), each followed
+   by a silent 2-minute rest.
+3. Cool-down, 30 s, silent.
+
+## Feedback
+
+One continuous tone (`audio_gain`), louder as theta falls. No chime.
+
+| Guard | Watches | What the trainee hears when it fires | Default limit |
+| --- | --- | --- | --- |
+| Muscle | 65-100 Hz activity (jaw, face, neck tension) | silence | 1.5x its warm-up level, held |
+| High-beta | 16-30 Hz activity | silence | 2x its warm-up level, held |
+| Eye movement | 1.3-4 Hz slow activity (blinks, eye movements) | nothing - it pauses reward credit only | 2x its warm-up level, held |
+
+During a blink the tone still dips: a blink carries real 4-7 Hz content, the
+tone follows the theta reading, and the engine cannot yet hold the tone at its
+pre-blink level. The eye guard only keeps the blink from being scored (it
+costs no reward credit). The muscle and high-beta guards wait for activity to
+last `guard_debounce` (100 ms) before cutting.
+
+## Controls
+
+| Control | Default | What changing it does |
+| --- | --- | --- |
+| `theta_reward_rate` | 60 | the reward rate directly: raising it raises reward (an easier threshold). Deliberately not named `*_reward_pct`, because the recorder inverts sliders with that name, which would read backwards for a down-trained band |
+| `threshold_style` | baseline | held threshold from the warm-up, or a rolling percentile |
+| `theta_latency` | 340 ms | the theta reading's delay; fixed when compiled; not below 340 ms |
+| `guard_style`, `emg_guard_style` | baseline, baseline | high-beta and muscle: held limits from the warm-up, or rolling percentiles that re-centre within seconds |
+| `hbeta_guard_margin`, `emg_guard_margin` | 2.0, 1.5 | how far over its warm-up level a guard's reading must go to cut the tone; live |
+| `*_guard_uv` | seeded from the warm-up | the guard's base level (warm-up median); the limit is this times the margin; live |
+| `hbeta_inhibit_rate`, `artifact_strictness` | 95, 95 | adaptive style only - they do nothing in the default held style |
+| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); live |
+| `guard_debounce` | 100 ms | how long an excursion must last before a guard cuts the tone; fixed when compiled |
+| `artifact_guard` | on | "off" disables the muscle guard |
+| `block_len`, `block_count` | 5 min, 4 | session length; fixed when compiled |
+
+## Practitioner notes
+
+- **A held guard can latch.** A lasting rise in a guarded band after the
+  warm-up silences the tone until the margin is raised or the style switched
+  to "adaptive". The muscle guard (1.5x) is the most likely to do this.
+- **A noisy or tense warm-up** loosens every limit and sets the theta
+  threshold high.
+- **On some contacts the guards fire much more.** On seven recordings from
+  2026-11-30 the tone was on 70-98% of block time; on one, the muscle guard
+  was on 16% of it (see the protocol header).
+- **Muscle tension.** Short bursts are caught. Sustained tension is cut
+  reliably only when it lifts the 65-100 Hz level to about twice its relaxed
+  level; at 1.5x - the limit itself - the tone was silent only 20-38% of the
+  time on two recordings, so most of a mild, steady clench gets through.
+- **Not at frontal sites.** Near the eyes, eye activity fills the theta band.
+  Measured live at Fz with eyes open (with an earlier version of the eye
+  guard): the theta reading roughly doubled, it tracked real theta much less
+  well (correlation 0.48 against 0.84 at Cz), the warm-up threshold was
+  inflated, and the eye guard was on 91-100% of the time. The eye guard only
+  pauses credit, so it cannot keep eye activity out of the tone, whatever its
+  limit. Use this protocol at Cz.
+
+## Recorded data and review
+
+Save the raw input and the engine's streams (`theta_envelope`, `theta_t`,
+`reward.event.holds`, `output/audio_gain`, every `inhibit/*`). Tone time,
+interruptions and guard on-time are signal measures, not outcomes.
+`tools/guard_replay.py` replays recorder sessions through this protocol at its
+defaults and prints them.
+
+## Provenance
+
+| Element | Origin | What the citation supports | Local adaptation |
+| --- | --- | --- | --- |
+| Training theta down with feedback | Lubar J.F., theta downtraining (as cited in `meta.citation`) | That theta down-training is an established practice | Continuous tone, held threshold, one declared-latency envelope |
+| Muscle, high-beta and eye guards | Local design | Nothing in the literature; measured locally | Detectors, bands and limits chosen on recordings and synthetic signals |
+
+## Evidence limits
+
+Every figure in the protocol header describes signal behaviour on a small
+number of recordings from one headset, or on synthetic signals; real-recording
+figures are not reproducible from this repository (recordings are never
+committed). Muscle figures come from injected band-limited noise. Nothing here
+establishes a benefit of training.
+
+## References
+
+- Lubar J.F., theta downtraining (citation as given in the protocol's
+  `meta.citation`; no stable link is recorded in this library).
+
+## Revision history
+
+- 1.0.0 (2026-11-30): first version.

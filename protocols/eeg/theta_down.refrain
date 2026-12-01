@@ -14,7 +14,12 @@
 //   - live sessions, 2026-11-30; the GUARD LIMITS and GUARD DEBOUNCE tables and
 //   figures - the same 2 recordings (the debounce tables through
 //   `smr_consolidated`, the muscle table with injected noise), 2026-11-30; the
-//   50-100 Hz muscle latch - one live session, 2026-11-30.
+//   50-100 Hz muscle latch - one live session, 2026-11-30. The seven-recording
+//   tables (default settings, 1.0.0) - 7 BrainBit Flex Cz recordings,
+//   2026-11-30. Given recorder session folders, `python tools/guard_replay.py
+//   <sessions dir> <this file>` regenerates the tone, interruption and guard
+//   on-time columns; `--muscle-bursts` and `--muscle-sustained` regenerate the
+//   injected-noise muscle figures.
 //
 // HOW IT DIFFERS FROM `high_beta_down` SET TO 4-7 Hz (the retired
 //   `legacy/theta_down_cz` points there):
@@ -346,13 +351,30 @@
 //   activity above the limit - both freeze credit. `eye_guard = "off"` pins
 //   the limit at 1,000,000,000 uV, which the metric cannot reach.
 //
-// MEASURED ON THE REPLAY CORPUS - PLACEHOLDER, to be filled in by
-//   measurement (n=?, Rust backend, default controls). Not yet measured; do
-//   not cite.
+// MEASURED ON 7 RECORDINGS ON 2026-11-30 (BrainBit Flex, Cz; 6-36 min each), at
+//   default settings, block time - NOT REPRODUCIBLE FROM THIS REPOSITORY
+//   (recordings are never committed). Produced with `python
+//   tools/guard_replay.py <sessions dir> protocols/eeg/theta_down.refrain`
+//   (host high-pass and 60 Hz notch first; Rust; 20 ms chunks); recordings by
+//   position, two trimmed where the person moved (`--trim 2=880 --trim 5=375`):
 //
-//       threshold_style   reward time   tone audible   eye guard on
-//         baseline            TBD            TBD            TBD
-//         adaptive            TBD            TBD            TBD
+//     rec  min   tone on  interruptions  longest  reward   guard on: muscle /
+//                         /min           cut      held     high-beta / eye
+//      1   17.5    94%       7.5          3.5 s    63%      2.6 / 0.6 /  6.4%
+//      2   14.7    86%      12.8          7.0 s    50%      7.7 / 4.6 / 22.2%
+//      3    7.2    98%       4.6          1.1 s    84%      0.4 / 0.2 /  0.9%
+//      5    6.2    98%       5.6          0.4 s    58%      0.0 / 0.5 / 16.9%
+//      6    7.0    70%      20.4         10.7 s    61%     16.1 / 6.9 /  5.2%
+//      7   36.3    96%       6.6          5.4 s    63%      0.8 / 0.6 /  9.7%
+//      9   11.1    93%      12.8          2.0 s    58%      1.0 / 1.1 /  3.5%
+//
+//   The guard defaults were chosen on recordings 1 and 5. On recordings 2 and 6
+//   the held guards fire much more (muscle 8-16%, high-beta 5-7%) and the tone
+//   is on 70-86% of block time, with cuts up to 7-11 s: those contacts read
+//   higher in 65-100 Hz and 16-30 Hz during the blocks than during their
+//   warm-ups. That is the latch risk described under GUARD LIMITS, seen on real
+//   data; the remedy is the same (raise the margin, or switch that guard to
+//   adaptive).
 //
 // WHAT HAS NOT BEEN ESTABLISHED
 //   - THE MUSCLE GUARD IS UNTESTED ON REAL TENSION. Every muscle figure in
@@ -360,8 +382,8 @@
 //     from one headset; no recording of real sustained facial or jaw tension
 //     has been tested, and the 1.5 margin is provisional.
 //   - NEVER TRIALLED. No one has trained on this file.
-//   - REWARD TIME, TONE LEVELS AND GUARD RATES ARE UNMEASURED on real
-//     recordings (the table above).
+//   - REWARD TIME, TONE TIME AND GUARD RATES are measured on seven recordings
+//     from one headset and one day (the table above), not on a corpus.
 //   - BASELINE STYLE ASSUMES A REPRESENTATIVE WARM-UP. The threshold is the
 //     last 60 s of the 2 min warm-up and does not move afterwards. A warm-up
 //     spent drowsy, tense or blinking heavily sets the threshold the rest of

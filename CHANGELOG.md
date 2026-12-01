@@ -3,19 +3,26 @@
 ## Unreleased
 
 ### Added
-- **`theta_down` (new, draft).** Theta (4-7 Hz) as the single trained band, on
+- **`theta_down` 1.0.0 (new, draft).** Theta (4-7 Hz) as the single trained band, on
   one declared-latency envelope (340 ms): a continuous tone that rises as
   theta falls below a threshold held from the warm-up by default, a
   de-bounce-only reward, no chime. Muscle and high-beta mutes, and the
   eye-movement guard, as in `smr_consolidated` below.
-- **`smr_consolidated_weighted` (new, draft).** `smr_consolidated` with the SMR
+- **`smr_consolidated_weighted` 1.0.0 (new, draft).** `smr_consolidated` with the SMR
   reading on `band_envelope(kind: "weighted")` at 200 ms instead of tapered at
   320 ms; every other block is identical (held so by a test).
+- **Companion guides** `theta_down.md`, `smr_consolidated.md` and
+  `smr_consolidated_weighted.md`.
+- **`tools/guard_replay.py`.** Replays recorder session folders (passed on the
+  command line; none ship here) through protocols at their defaults and prints
+  tone time, interruptions per minute, reward held and per-guard on-time, with
+  optional injected muscle bursts and sustained tension. It produced the
+  seven-recording tables in the `theta_down` and `smr_consolidated` headers.
 
 ### Changed
 - **`smr_consolidated` 1.1.0 -> 1.2.0. What changes for existing users** (all
   at default settings; the replay-corpus figures in its header are 1.1.0's and
-  are marked so):
+  are marked so, next to a 1.2.0 table measured on seven recordings):
   - **Theta now cuts the tone.** The theta guard was a `flag()` that paused
     credit (it did nothing in a protocol with no duration criterion); it is
     now `mute(release: 200 ms)`, so a large theta excursion silences the tone.

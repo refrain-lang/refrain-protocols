@@ -60,6 +60,14 @@ relaxed and still (it sets every held guard limit), watch for a guard that
 stays on (raise its margin or limit, or switch its style to adaptive), and do
 not use the eye guard's figures at frontal sites.
 
+The known limits are the same as `smr_consolidated` (see its guide): the eye
+guard pauses credit but does not hold the tone through a blink; it is not
+suitable at frontal sites; the drowsiness guard is off by default and tuned on
+one session; and the muscle guard catches bursts and strong sustained tension
+but lets most of a mild steady clench (1.5x its relaxed level) through.
+`tools/guard_replay.py` replays recorder sessions through this file as it does
+through `smr_consolidated`.
+
 ## Recorded data and review
 
 Save the raw input and the engine's streams (`smr_envelope`, `smr_t`,

@@ -18,12 +18,18 @@
 //   injected noise, 2026-11-30; the 50-100 Hz latch - one live session,
 //   2026-11-30; the eye guard's frontal-site figures - one live session,
 //   2026-11-30; the DROWSINESS GUARD table - one drowsy session and the same 2
-//   recordings, 2026-11-30.
+//   recordings, 2026-11-30. The seven-recording tables (default settings,
+//   1.2.0) - 7 BrainBit Flex Cz recordings, 2026-11-30. Given recorder session
+//   folders, `python tools/guard_replay.py <sessions dir> <this file>`
+//   regenerates the tone, interruption and guard on-time columns;
+//   `--muscle-bursts` and `--muscle-sustained` regenerate the injected-noise
+//   muscle figures.
 //
 // WHAT IT MEASURES, on the real evaluator over the file-I/O replay corpus
 //   (n=13 recordings, 4 min each, Rust backend, default controls). MEASURED AT
-// 1.1.0, NOT RE-MEASURED: 1.2.0 turns the theta guard into a mute and adds the
-//   eye-movement guard, both of which change silent, audible and reward time.
+//   1.1.0, NOT RE-MEASURED: 1.2.0 turns the theta guard into a mute and adds
+//   the eye-movement guard, both of which change silent, audible and reward
+//   time. The 1.2.0 figures are the seven-recording table further down.
 // Every figure in this paragraph describes 1.1.0:
 //
 //       reward_dwell   reward time   reward onsets/min   tone audible
@@ -41,6 +47,30 @@
 //
 //   Published SMR practice runs 50-80% reward. This protocol is the first in
 //   this corpus to sit inside that band.
+//
+// AT 1.2.0 (the replay corpus above was not available to re-measure like for
+//   like): MEASURED ON 7 RECORDINGS ON 2026-11-30 (BrainBit Flex, Cz; 6-36 min
+//   each), at default settings, block time - NOT REPRODUCIBLE FROM THIS
+//   REPOSITORY (recordings are never committed). Produced with `python
+//   tools/guard_replay.py <sessions dir> protocols/eeg/smr_consolidated.refrain
+//   --trim 2=880 --trim 5=375` (host high-pass and 60 Hz notch first; Rust; 20
+//   ms chunks; recordings by position):
+//
+//     rec  min  tone interr. longest reward  guard on: muscle / high-beta /
+//               on   /min    cut     held    theta / 8-12 Hz / eye
+//      1  17.5  93%   8.5   3.6 s   60%   2.6 / 0.6 /  0.5 / 15.2 /  6.4%
+//      2  14.7  78%  17.7   9.3 s   58%   7.7 / 4.6 / 12.2 / 16.4 / 22.2%
+//      3   7.2  98%   5.0   1.1 s   60%   0.4 / 0.2 /  0.1 / 13.7 /  0.9%
+//      5   6.2  93%  11.3   1.7 s   58%   0.0 / 0.5 /  2.6 / 14.4 / 16.9%
+//      6   7.0  67%  23.2  10.7 s   61%  16.1 / 6.9 /  1.7 / 16.3 /  5.2%
+//      7  36.3  93%  11.4   5.4 s   59%   0.8 / 0.6 /  1.5 / 14.8 /  9.7%
+//      9  11.1  91%  16.2   2.0 s   60%   1.0 / 1.1 /  0.9 / 15.1 /  3.5%
+//
+//   Reward held 58-61% on every recording. The guard defaults were chosen on
+//   recordings 1 and 5; on recordings 2 and 6 the held guards fire much more
+//   (muscle 8-16%, high-beta 5-7%, theta 12% on one) and the tone is on 67-78%
+//   of block time with cuts up to 9-11 s - the latch risk under GUARD LIMITS,
+//   seen on real data. The drowsiness guard is off (0%).
 //
 // THE DE-BOUNCE IS NOT A CRITERION. `reward_dwell` exists so the gate does
 //   not chatter while the envelope sits on the threshold. It gates no sound
