@@ -26,27 +26,48 @@
   - **Theta now cuts the tone.** The theta guard was a `flag()` that paused
     credit (it did nothing in a protocol with no duration criterion); it is
     now `mute(release: 200 ms)`, so a large theta excursion silences the tone.
+    **Every large blink now cuts the tone for about half a second:** a blink
+    carries real 4-7 Hz content, and a 100 uV, 0.3 s blink silences the tone
+    from about 0.4 to 0.9 s after it starts. As a mute, theta also no longer
+    freezes reward credit (it was an artifact flag). `theta_inhibit_rate`
+    defaults to 95 instead of 80 (it only matters in the adaptive style).
   - **Guard limits are held from the warm-up by default.** High-beta, theta
     and muscle compare against the warm-up median of their own reading times
     a margin (2.0, 3.0, 1.5), held for the session, instead of a 2-minute
     rolling percentile. The tone can now stay silent for as long as a held
-    limit stays crossed; raise the margin or the base level, or switch the
-    style to "adaptive", to release it. New controls `guard_style` (high-beta
+    limit stays crossed, with no automatic recovery: a guard band whose
+    background steps up after the warm-up silences the tone about 33% of the
+    rest of the session at 1.4x, 55% at 1.5x and 98% at 2x (muscle guard,
+    synthetic). Raise the margin or the base level, or switch the style to
+    "adaptive", to release it. New controls `guard_style` (high-beta
     and theta) and `emg_guard_style` (muscle), default "baseline"; per-guard
     `*_guard_margin` and seeded `*_guard_uv` base levels. In held style the
     inhibit-rate controls and `artifact_strictness` do nothing (their labels
     now say so).
   - **The muscle guard reads 65-100 Hz,** a smoothed (200 ms) declared-latency
     envelope, instead of `bandpower` over 50-100 Hz in 100 ms windows. The band
-    excludes the mains frequency; a 50-100 Hz reading latched live on the
-    notch's residue.
-  - **High-beta and theta mutes are debounced** (`guard_debounce`, 100 ms): a
-    crossing must last that long before it cuts the tone.
+    excludes the 60 Hz mains frequency; a 50-100 Hz reading latched live on
+    the notch's residue. 50 Hz mains regions are unmeasured.
+  - **Muscle, high-beta and theta mutes are debounced** (`guard_debounce`,
+    100 ms): a crossing must last that long before it cuts the tone. With the
+    muscle reading's 200 ms smoothing, a jaw clench now cuts the tone about
+    200 ms after it starts, so its first 100-300 ms are heard.
   - **Eye-movement guard added, on by default:** a flag that freezes reward
     credit during blinks (it does not touch the tone); limit 2x the warm-up
     level of its slow-wave reading.
   - **Drowsiness guard added, OFF by default** (`drowsy_guard`): a held limit
     on a 30 s average of theta; tuned on one session.
+  - **What a host shows changes.** New streams and taps: the guard readings
+    (`emg_smooth`, `*_guard_level`, `eye_level`, `theta_slow`), their limits
+    (`threshold/*_guard_t`) and the `inhibit/eye` and `inhibit/drowsy` taps. A
+    host that counts any active inhibit as time off-target (the recorder's
+    session guidance does) will now often name the eye guard the busiest
+    guard - it was on 1-22% of block time on seven recordings - even though it
+    never touches the tone.
+- **Engine requirement.** `smr_consolidated`, `theta_down` and
+  `smr_consolidated_weighted` need Refrain 0.28 or later (session `repeat`
+  blocks; the weighted envelope also needs 0.27). On 0.27 none of them
+  resolves - nor does `smr_consolidated` 1.1.0.
 
 ## 0.7.0 — session length as a setting, and eyes open or closed
 

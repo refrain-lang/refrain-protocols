@@ -5,6 +5,8 @@ Companion guide for `theta_down.refrain`.
 ## Status
 
 - Version 1.0.0 (new), `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
+  an older engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
   established is how it behaves on recordings and synthetic signals, not any
   effect of training.
@@ -36,7 +38,7 @@ muscle or fast arousal activity, and pause reward credit during blinks.
 ## Session flow
 
 1. Warm-up, 2 minutes, silent. The theta threshold and every held guard limit
-   come from this period. It must be relaxed and still: jaw loose, face
+   come from its last 60 s. It must be relaxed and still: jaw loose, face
    still, eyes open and steady, a settled contact.
 2. `block_count` blocks of `block_len` (default 4 x 5 minutes), each followed
    by a silent 2-minute rest.
@@ -76,11 +78,34 @@ last `guard_debounce` (100 ms) before cutting.
 
 ## Practitioner notes
 
-- **A held guard can latch.** A lasting rise in a guarded band after the
-  warm-up silences the tone until the margin is raised or the style switched
-  to "adaptive". The muscle guard (1.5x) is the most likely to do this.
-- **A noisy or tense warm-up** loosens every limit and sets the theta
-  threshold high.
+- **A held guard can latch, and does not recover on its own.** Each guard's
+  limit is set once, from the last minute of the warm-up. If that band's
+  background steps up afterwards and stays up - tension the trainee did not
+  have while sitting quietly, a shifted electrode, a cable near a power
+  supply - the guard keeps cutting the tone for the rest of the session, with
+  the artifact indicator on. How much (muscle guard, synthetic test): a 1.4x
+  rise silences the tone about a third of the time, 1.5x about half (55%),
+  2x almost all of it (98%).
+
+  What to do when the tone keeps cutting out with the artifact indicator on:
+  1. Check the jaw (unclenched, teeth apart), the forehead and brow
+     (relaxed), and the electrode contact (seated, cable still).
+  2. If the tone is still silent more than about a third of the time a minute
+     later, either restart the session so the warm-up is taken again with the
+     trainee settled, or set that guard to the adaptive style for the rest of
+     the session (`emg_guard_style` for muscle, `guard_style` for the
+     others). Raising its margin (muscle: to 2.0) also releases it.
+
+  The default stays held, because an adaptive muscle guard re-centres within
+  seconds and forgives sustained tension. Every figure here used a 60 Hz
+  mains notch; in 50 Hz regions the muscle guard is unmeasured.
+- **A noisy or tense warm-up loosens every limit.** If the last minute of
+  the warm-up included electrode settling or tension, the held limits are set
+  high and the guards fire less for the whole session.
+- **If the warm-up is skipped**, the limits fall back to their written
+  defaults. The eye guard then sits at 11 uV, a fixed limit measured live at
+  28-59% on-time; the muscle limit and the theta threshold become very loose. Always run
+  the warm-up.
 - **On some contacts the guards fire much more.** On seven recordings from
   2026-11-30 the tone was on 70-98% of block time; on one, the muscle guard
   was on 16% of it (see the protocol header).

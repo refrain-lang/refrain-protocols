@@ -1,12 +1,14 @@
 """smr_consolidated.refrain 1.2.0: the theta mute and the eye guard, on BOTH backends.
 
-- Theta guard: a loose MUTE (95th percentile), arranged like the high-beta
-  guard - it silences the tone on large theta excursions and leaves it alone
-  at ordinary theta. Until 1.1.0 it was a credit-pausing `flag()`, which did
+- Theta guard: a loose MUTE, arranged like the high-beta guard - by default
+  3x the warm-up median, held ("adaptive" style: a 95th percentile) - it
+  silences the tone on large theta excursions and leaves it alone at
+  ordinary theta. Until 1.1.0 it was a credit-pausing `flag()`, which did
   nothing in a protocol with no duration criterion.
 - Eye guard: the same self-contained block as theta_down.refrain
-  (`derive "eye_level"`, `inhibit "eye"` with a fixed limit, `flag()`,
-  `kind = "artifact"`, and the `eye_guard` / `eye_guard_uv` controls).
+  (`derive "eye_level"`, `inhibit "eye"` with a limit of 2x its warm-up
+  median, `flag()`, `kind = "artifact"`, and the `eye_guard`,
+  `eye_guard_margin` and `eye_guard_uv` controls).
   Measured at 1.1.0: a 100 uV, 0.3 s blink moved the SMR envelope by at most
   +0.15 uV on ~8 uV and the tone by at most +0.011, so the eye guard does not
   need to mute. (At 1.2.0 a blink silences the tone anyway, through the theta
@@ -31,7 +33,8 @@ from test_theta_down import (  # noqa: E402
     _undebounced, _window, assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor,
     assert_eye_limit_is_the_warmup_median, assert_eye_margin_scales_the_limit,
     assert_long_hbeta_crossing_cuts_and_stays_cut,
-    assert_rate_moves_guard_threshold, assert_short_hbeta_crossing_does_not_cut,
+    assert_rate_moves_guard_threshold, assert_reward_setting_sets_the_seeded_threshold,
+    assert_short_hbeta_crossing_does_not_cut,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -199,7 +202,7 @@ def test_the_eye_guard_barely_changes_the_reward_at_the_default_debounce(backend
 @pytest.mark.parametrize("backend", _backends())
 def test_a_large_blink_silences_the_tone_through_the_theta_mute(backend):
     # Since 1.2.0: the blink's 4-7 Hz content lifts the theta envelope over
-    # its 95th percentile, so the theta mute cuts the tone, then it comes back.
+    # its held limit, so the theta mute cuts the tone, then it comes back.
     # Measured 408-888 ms after onset with the held theta limit (3 x the
     # warm-up median): the blink's theta level crosses it from 312 ms and the
     # 100 ms guard debounce holds the cut off until 408 ms. (292-992 ms with
@@ -219,9 +222,9 @@ def test_a_large_blink_silences_the_tone_through_the_theta_mute(backend):
 # the theta guard: a loose mute
 # --------------------------------------------------------------------------
 def _theta_run(theta_uv: float, backend: str, *, src: str | None = None) -> dict:
-    # Warm-up at theta 3 uV fills the 2-minute percentile window; then 4 s at
-    # `theta_uv` with SMR well above threshold. Four seconds is inside the 6 s
-    # a 95th percentile needs to chase a step (5% of its window).
+    # Warm-up at theta 3 uV seeds the held theta limit (3x its median); then
+    # 4 s at `theta_uv` with SMR well above threshold. Four seconds is also
+    # inside the ~6 s an adaptive 95th percentile needs to chase a step.
     x = _signal([WARMUP, (4.0, 8.0, theta_uv, 0.5)])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(PATH))
     ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"})
@@ -352,3 +355,10 @@ def test_minimum_debounce_is_the_undebounced_file(backend, style):
                 "muted"} <= shared
         for key in sorted(shared):
             np.testing.assert_array_equal(a[key], b[key], err_msg=f"{key} theta={theta_uv}")
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_reward_rate_sets_the_seeded_threshold(backend):
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"threshold_style": "baseline"})
+    assert_reward_setting_sets_the_seeded_threshold(
+        ir, "smr_envelope", "smr_t", "smr_reward_pct", backend)

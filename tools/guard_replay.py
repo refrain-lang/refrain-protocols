@@ -46,7 +46,9 @@ Options:
                             the tone-silent share over the minute and per 10 s
                             (repeatable)
     --set NAME=VALUE        override a control before start (repeatable;
-                            durations in seconds)
+                            durations in seconds; a mode by name, e.g.
+                            emg_guard_style=adaptive, is bound when the
+                            protocol is resolved)
 
 Not run in CI: needs the recordings.
 """
@@ -83,6 +85,14 @@ def band_noise(n: int, rms: float, fs: float, seed: int) -> np.ndarray:
     sos = sg.butter(4, [70, 90], "band", fs=fs, output="sos")
     y = sg.sosfilt(sos, np.random.default_rng(seed).standard_normal(n + 2000))[2000:]
     return y / np.sqrt(np.mean(y ** 2)) * rms
+
+
+def _value(text: str) -> float | str:
+    """A number for a numeric control, the text itself for a mode."""
+    try:
+        return float(text)
+    except ValueError:
+        return text
 
 
 def find_sessions(root: Path) -> list[Path]:
@@ -128,10 +138,13 @@ def main(argv=None) -> int:
     ap.add_argument("--set", action="append", default=[])
     a = ap.parse_args(argv)
     trims = {int(k): float(v) for k, v in (t.split("=") for t in a.trim)}
-    settings = {k: float(v) for k, v in (s.split("=") for s in a.set)}
+    given = {k: _value(v) for k, v in (s.split("=") for s in a.set)}
+    # a mode is chosen when the protocol is resolved; a number is set before start
+    modes = {k: v for k, v in given.items() if isinstance(v, str)}
+    settings = {k: v for k, v in given.items() if not isinstance(v, str)}
 
     for proto in a.protocols:
-        print(f"\n== {proto.name} (defaults{', ' + str(settings) if settings else ''})")
+        print(f"\n== {proto.name} (defaults{', ' + str(given) if given else ''})")
         for pos, folder in enumerate(find_sessions(a.sessions), start=1):
             session = load_session(folder)
             fs = session.fs
@@ -142,7 +155,7 @@ def main(argv=None) -> int:
                 continue
             x = condition(raw, fs, a.mains)
             amp = _amp_for(session)
-            bindings = dict(session.meta.get("placements", {}))
+            bindings = {**session.meta.get("placements", {}), **modes}
             ir = resolve(refrain.parse_file(str(proto)), amp, bindings=bindings or None)
             chans = tuple(sorted(amp.channel_names()))
             site = (bindings.get("site") or "Cz").upper()

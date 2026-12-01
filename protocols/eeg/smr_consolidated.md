@@ -5,6 +5,8 @@ Companion guide for `smr_consolidated.refrain`.
 ## Status
 
 - Version 1.2.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
+  an older engine cannot load it.
 - Untested in training: no one has trained on this version. What is
   established is how the protocol behaves on recordings and synthetic
   signals, not any effect of training.
@@ -38,8 +40,8 @@ than SMR - muscle, fast arousal activity, large slow activity.
 ## Session flow
 
 1. Warm-up, 2 minutes, silent. The protocol measures the trainee's relaxed
-   levels here; every held guard limit comes from this minute and the next.
-   It must be relaxed and still: jaw loose, face still, a settled contact.
+   levels here; every held guard limit comes from its last 60 s. It must be
+   relaxed and still: jaw loose, face still, a settled contact.
 2. `block_count` blocks of `block_len` (default 4 x 5 minutes), each followed
    by a silent 2-minute rest.
 3. Cool-down, 30 s, silent.
@@ -84,20 +86,40 @@ else is Advanced. Settings that matter most:
 | `block_len`, `block_count` | 5 min, 4 | session length; fixed when compiled |
 
 Seeded values (`*_guard_uv`, `eye_guard_uv`, `drowsy_guard_uv`,
-`smr_threshold_uv`) are measured at the end of the warm-up; their defaults are
-used only if the warm-up is skipped.
+`smr_threshold_uv`) are measured over the last 60 s of the warm-up; their
+written defaults are used only if the warm-up is skipped (see the notes below
+for what that costs).
 
 ## Practitioner notes
 
-- **A held guard can latch.** If the trainee's activity in a guarded band
-  rises for good after the warm-up (posture, a shifted electrode, a cable near
-  a power supply), that guard stays over its limit and the tone stays silent,
-  with the artifact indicator on. Raise that guard's margin (live), or switch
-  its style to "adaptive" for that person. The muscle guard at 1.5x has the
-  smallest margin and is the most likely to do this.
-- **A noisy warm-up loosens every limit.** If the warm-up included electrode
-  settling or tension, the held limits are set high and the guards fire less
-  for the whole session.
+- **A held guard can latch, and does not recover on its own.** Each guard's
+  limit is set once, from the last minute of the warm-up. If that band's
+  background steps up afterwards and stays up - tension the trainee did not
+  have while sitting quietly, a shifted electrode, a cable near a power
+  supply - the guard keeps cutting the tone for the rest of the session, with
+  the artifact indicator on. How much (muscle guard, synthetic test): a 1.4x
+  rise silences the tone about a third of the time, 1.5x about half (55%),
+  2x almost all of it (98%).
+
+  What to do when the tone keeps cutting out with the artifact indicator on:
+  1. Check the jaw (unclenched, teeth apart), the forehead and brow
+     (relaxed), and the electrode contact (seated, cable still).
+  2. If the tone is still silent more than about a third of the time a minute
+     later, either restart the session so the warm-up is taken again with the
+     trainee settled, or set that guard to the adaptive style for the rest of
+     the session (`emg_guard_style` for muscle, `guard_style` for the
+     others). Raising its margin (muscle: to 2.0) also releases it.
+
+  The default stays held, because an adaptive muscle guard re-centres within
+  seconds and forgives sustained tension. Every figure here used a 60 Hz
+  mains notch; in 50 Hz regions the muscle guard is unmeasured.
+- **A noisy or tense warm-up loosens every limit.** If the last minute of
+  the warm-up included electrode settling or tension, the held limits are set
+  high and the guards fire less for the whole session.
+- **If the warm-up is skipped**, the limits fall back to their written
+  defaults. The eye guard then sits at 11 uV, a fixed limit measured live at
+  28-59% on-time; the muscle and theta limits become very loose. Always run
+  the warm-up.
 - **On some contacts the guards fire much more.** On two of seven recordings
   from 2026-11-30 the muscle and high-beta guards were on 5-16% of block time
   and the tone was on only 67-78% (see the protocol header). The defaults were

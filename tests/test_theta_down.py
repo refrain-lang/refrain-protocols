@@ -245,6 +245,58 @@ def test_baseline_threshold_comes_from_the_warmup_and_holds(backend):
     assert held.max() - held.min() < 1e-9, "theta_t moved during the run phase"
 
 
+# A warm-up whose last minute ramps the band from 1 to 6 uV in 2 s steps, so
+# its envelope is spread close to evenly over that range: neighbouring
+# percentiles ten points apart differ by 10-30%, the 30th and 90th about
+# twofold. The test above uses a near-stationary warm-up, where every
+# percentile is close.
+SPREAD_LEVELS_UV = tuple(np.linspace(1.0, 6.0, SEED_WINDOW_S // 2))
+SEED_PCT_TOL = 0.02
+
+
+def spread_warmup(band: str) -> np.ndarray:
+    """(seconds, smr_uv, theta_uv, hbeta_uv) segments; `band` is "smr" or "theta"."""
+    def seg(seconds, level):
+        return (seconds, level, 3.0, 1.5) if band == "smr" else (seconds, 5.0, level, 1.5)
+    head = seg(WARMUP_S - SEED_WINDOW_S, 3.0)
+    return _signal([head, *(seg(2, a) for a in SPREAD_LEVELS_UV), seg(10, 3.0)], seed=3)
+
+
+def assert_reward_setting_sets_the_seeded_threshold(ir, envelope, threshold, setting, backend):
+    """The reward-rate setting is the percentile the held threshold is seeded at.
+
+    At the default it lands on that percentile of the warm-up's last minute
+    within 2% (the engine computes it exactly; on this warm-up a percentile ten
+    points away is at least 10% off, so a wrong one cannot pass), and moving the
+    setting moves the seed in the same direction.
+    """
+    band = "smr" if envelope.startswith("smr") else "theta"
+    x = spread_warmup(band)
+    default = _num(ir_to_json_obj(ir)["controls"][setting]["default"])
+    seeds = {}
+    for pct in (30.0, default, 90.0):
+        s = _run(ir, x, backend, controls={setting: pct})
+        run_at = s["_state"].index("run")
+        env = s[envelope][run_at - SEED_WINDOW_S * FS: run_at]
+        want = float(np.percentile(env, pct))
+        got = float(s[threshold][run_at])
+        assert got == pytest.approx(want, rel=SEED_PCT_TOL), (pct, got, want)
+        seeds[pct] = got
+        if pct == default:
+            # a plain median seed is the likeliest slip; it must be clearly off
+            median = float(np.percentile(env, 50.0 if default != 50.0 else 60.0))
+            assert abs(median - want) > 5 * SEED_PCT_TOL * want, (
+                "the warm-up does not separate the default percentile from the median")
+    assert seeds[30.0] < seeds[default] < seeds[90.0], seeds
+    assert seeds[90.0] > 2 * seeds[30.0], seeds
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_reward_rate_sets_the_seeded_threshold(backend):
+    assert_reward_setting_sets_the_seeded_threshold(
+        _ir(threshold_style="baseline"), "theta_envelope", "theta_t", "theta_reward_rate", backend)
+
+
 # --------------------------------------------------------------------------
 # the eye-movement guard
 # --------------------------------------------------------------------------

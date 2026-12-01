@@ -1,5 +1,16 @@
 # smr_theta_gated Implementation Plan
 
+> **Superseded - not what was built.** This plan describes `smr_theta_gated`,
+> which was dropped on 2026-11-30; see the "Redirect" section of
+> `docs/superpowers/specs/2026-11-30-smr-theta-gated-design.md`. What the
+> branch built instead: a new `theta_down` protocol (theta trained down on one
+> envelope, continuous tone); `smr_consolidated` 1.2.0 (guard limits held from
+> the warm-up, debounced mutes, a 65-100 Hz muscle reading, an eye-movement
+> guard, and a drowsiness guard off by default); and
+> `smr_consolidated_weighted`, the same protocol with a faster SMR reading.
+> The plan's instruction not to modify `smr_consolidated.refrain` and its
+> "refrain >= 0.26" no longer apply (the files need 0.28). Kept as a record.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add `smr_theta_gated`, the classic SMR-up / theta-down / high-beta-down gated protocol, built on `band_envelope` derives.

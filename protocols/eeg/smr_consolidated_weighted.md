@@ -5,6 +5,8 @@ Companion guide for `smr_consolidated_weighted.refrain`.
 ## Status
 
 - Version 1.0.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
+  an older engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
   established is signal behaviour on recordings and synthetic signals, not any
   effect of training.
@@ -37,7 +39,7 @@ median raised-SMR stretch on the measured recordings lasted about 330 ms, so a
 
 ## Session flow
 
-As `smr_consolidated`: a muted 2-minute warm-up (which also seeds the held
+As `smr_consolidated`: a muted 2-minute warm-up (its last 60 s seed the held
 limits), then `block_count` blocks of `block_len` (default 4 x 5 min) with
 2-minute muted rests, and a 30 s cool-down.
 
@@ -55,10 +57,37 @@ fixed when the protocol is compiled (not live). Lower is faster and leakier
 
 ## Practitioner notes
 
-Everything in `smr_consolidated`'s header applies: check that the warm-up is
-relaxed and still (it sets every held guard limit), watch for a guard that
-stays on (raise its margin or limit, or switch its style to adaptive), and do
-not use the eye guard's figures at frontal sites.
+- **A held guard can latch, and does not recover on its own.** Each guard's
+  limit is set once, from the last minute of the warm-up. If that band's
+  background steps up afterwards and stays up - tension the trainee did not
+  have while sitting quietly, a shifted electrode, a cable near a power
+  supply - the guard keeps cutting the tone for the rest of the session, with
+  the artifact indicator on. How much (muscle guard, synthetic test): a 1.4x
+  rise silences the tone about a third of the time, 1.5x about half (55%),
+  2x almost all of it (98%).
+
+  What to do when the tone keeps cutting out with the artifact indicator on:
+  1. Check the jaw (unclenched, teeth apart), the forehead and brow
+     (relaxed), and the electrode contact (seated, cable still).
+  2. If the tone is still silent more than about a third of the time a minute
+     later, either restart the session so the warm-up is taken again with the
+     trainee settled, or set that guard to the adaptive style for the rest of
+     the session (`emg_guard_style` for muscle, `guard_style` for the
+     others). Raising its margin (muscle: to 2.0) also releases it.
+
+  The default stays held, because an adaptive muscle guard re-centres within
+  seconds and forgives sustained tension. Every figure here used a 60 Hz
+  mains notch; in 50 Hz regions the muscle guard is unmeasured.
+- **A noisy or tense warm-up loosens every limit.** If the last minute of
+  the warm-up included electrode settling or tension, the held limits are set
+  high and the guards fire less for the whole session.
+- **If the warm-up is skipped**, the limits fall back to their written
+  defaults. The eye guard then sits at 11 uV, a fixed limit measured live at
+  28-59% on-time; the muscle and theta limits become very loose. Always run
+  the warm-up.
+
+The rest of `smr_consolidated`'s notes apply too; do not use the eye guard's
+figures at frontal sites.
 
 The known limits are the same as `smr_consolidated` (see its guide): the eye
 guard pauses credit but does not hold the tone through a blink; it is not
@@ -86,8 +115,13 @@ outcomes.
 Measured on seven BrainBit Flex Cz recordings (about 100 min), 12-16 Hz,
 median over recordings: match to a zero-phase reference 0.949 (tapered 320 ms:
 0.869), share of each SMR burst with the tone on 47% (30%), reading for a
-10 uV 11 Hz rhythm 0.9 uV (2.2 uV). Reward time on three recordings at default
-settings: 57-61%, against 54-61% for `smr_consolidated` on the same recordings.
+10 uV 11 Hz rhythm 0.9 uV (2.2 uV).
+
+Reward held at default settings, on the same seven recordings, measured on
+2026-11-30 with `tools/guard_replay.py` (not reproducible from this
+repository): 57-65% of block time, against 58-61% for `smr_consolidated`. Tone
+time, interruptions and guard on-time are identical to `smr_consolidated`'s
+(the guards are the same blocks).
 
 ## Evidence limits
 
