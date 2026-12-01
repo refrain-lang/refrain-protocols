@@ -170,6 +170,11 @@ KNOWN_GAPS = {
     # mute". With all of those removed it describes in-subset. The guard's
     # three-stage `eye_level` derive is not itself a blocker.
     "theta_down.refrain",
+    #
+    # `smr_consolidated_weighted` is `smr_consolidated` with the SMR reading on
+    # `band_envelope(kind: "weighted")`, held equal block for block by
+    # tests/test_smr_consolidated_weighted.py; it inherits that file's gaps.
+    "smr_consolidated_weighted.refrain",
 }
 # Closed by refrain-lang/refrain#39: composite_smr_theta_cz (weighted composite) and
 # hrv_resonance (passthrough / lf_envelope / auto_range / bare-ref reward) are now

@@ -38,7 +38,7 @@ CONVERTED = ALPHA_THETA + SMR
 # Written with `repeat` from the start, so there is no hand-written phase list
 # to freeze. Each copies another protocol's session, and its default session is
 # pinned to that protocol's frozen list instead.
-BORN_WITH_REPEAT = {"theta_down": "smr_consolidated"}
+BORN_WITH_REPEAT = {"theta_down": "smr_consolidated", "smr_consolidated_weighted": "smr_consolidated"}
 FIVE_MIN_BLOCKS = SMR + list(BORN_WITH_REPEAT)
 WITH_REPEAT = CONVERTED + list(BORN_WITH_REPEAT)
 
