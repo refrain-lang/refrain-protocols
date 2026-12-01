@@ -146,6 +146,10 @@ KNOWN_GAPS = {
     # reason, "control kind 'duration' not renderable", for both files. Not
     # re-derived one reason at a time the way the list above was — the shapes
     # are identical by construction, and reason (1) is reached first either way.
+    # Since 1.2.0 it also carries the eye-movement guard, a `flag()` artifact
+    # inhibit the editor does not render ("artifact inhibit action is flag,
+    # not mute", measured on theta_down's identical block) - one more reason,
+    # behind the ones above.
     "smr_consolidated.refrain",
     #
     # `smr_burst` is `smr_consolidated` plus a chime, so it inherits the same
@@ -155,6 +159,22 @@ KNOWN_GAPS = {
     # "control kind 'duration' not renderable", the same first reason as the
     # two files above. What it would say once that one closes is not known.
     "smr_burst.refrain",
+    #
+    # `theta_down` has smr_consolidated's front end, session and high-beta
+    # mute plus an eye-movement guard. Measured at refrain v0.28.0, removing
+    # blockers in turn: "control kind 'duration' not renderable" first; with
+    # the `duration` controls, the control-bound latency and the `repeat`
+    # session inlined, the `linear(...)` identity on the high-beta inhibit ->
+    # "AttributeError: 'NoneType' object has no attribute 'value'"; with that
+    # inhibit removed, the eye guard -> "artifact inhibit action is flag, not
+    # mute". With all of those removed it describes in-subset. The guard's
+    # three-stage `eye_level` derive is not itself a blocker.
+    "theta_down.refrain",
+    #
+    # `smr_consolidated_weighted` is `smr_consolidated` with the SMR reading on
+    # `band_envelope(kind: "weighted")`, held equal block for block by
+    # tests/test_smr_consolidated_weighted.py; it inherits that file's gaps.
+    "smr_consolidated_weighted.refrain",
 }
 # Closed by refrain-lang/refrain#39: composite_smr_theta_cz (weighted composite) and
 # hrv_resonance (passthrough / lf_envelope / auto_range / bare-ref reward) are now
