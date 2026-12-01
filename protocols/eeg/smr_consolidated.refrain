@@ -197,6 +197,52 @@
 //   measured. `artifact_guard = "off"` pins the muscle limit where it cannot
 //   trip, in either style (tested).
 //
+// DROWSINESS GUARD (`drowsy_guard`, default OFF; `drowsy_window` 30 s,
+//   `drowsy_margin` 1.4, `drowsy_guard_uv`; Advanced). What it is for, in
+//   general terms: a sustained rise in slow (4-7 Hz) activity over the warm-up
+//   level. At the top of the head the 12-16 Hz band can rise with it, so
+//   without a check the tone can reward drifting that way. Blinks lift theta
+//   for half a second; a sustained rise lifts it for tens of seconds - so the
+//   guard watches the SLOW trend: `theta_envelope` through a 30 s exponential
+//   average (`theta_slow`), against the warm-up median of that average x 1.4,
+//   held (it does not follow `guard_style`: a rolling limit would forgive
+//   exactly the sustained rise it is for). It cuts the tone with the same
+//   debounced mute as the theta guard. The theta guard (3x the warm-up median,
+//   set to ignore blink-sized spikes) does not see a rise of this size: live, a
+//   40% rise left it on 0-3% of the time.
+//   MEASURED on one drowsy block from one person (host high-pass and notch
+//   first, Rust), guard on-time across the block's thirds, and on two ordinary
+//   recordings (rec 1 / rec 2):
+//
+//     window margin  drowsy thirds  rec 1   rec 2   blink train (peak / limit)
+//     20 s   1.3     0 / 0 / 44%    15.2%   2.6%    0.95
+//     30 s   1.3     0 / 0 / 53%     8.5%   1.0%    0.97
+//     20 s   1.4     0 / 0 / 29%     2.8%   0.9%    0.88
+//     30 s   1.4     0 / 0 / 34%     1.7%   0.0%    0.90  <- default
+//     30 s   1.5     0 / 0 /  6%     0.0%   0.0%    0.84
+//
+//     (one cut on rec 1 at the default; the second block of the drowsy
+//     session: 0% at every setting; the blink train is one 100 uV / 0.3 s
+//     blink every 3 s for a minute, synthetic, and never trips it.)
+//
+//   What it catches and misses: the live rise was about +40% over the warm-up
+//   (theta 5.0 -> 7.2 uV), which sits right at a 1.4 margin - it is on in only
+//   a third of that stretch. A larger, longer rise is caught within about one
+//   window and held cut (tested: +60% for 5 min stays cut). A rise below the
+//   margin is not caught; neither is one in a session whose warm-up was already
+//   drowsy - that sets the limit too high and the guard is blind.
+//   KNOWN LIMITATION: a large warm-up transient (an electrode jump) early in
+//   the seed window is carried by the 30 s average across most of the window
+//   and LOOSENS the limit - by about 27% measured for a 0.5 s, 500 uV step
+//   (tested; a late one does not move it). The guard then fires less; it never
+//   silences a good session. A cap on the envelope before averaging would fix
+//   it, but the Rust core does not evaluate a comparison inside a formula
+//   ("unsupported binop"), so it is not expressible on both backends today.
+//   Cost when on: a trainee whose slow activity stays raised hears no tone,
+//   with the artifact indicator on, until the slow level falls back or someone
+//   raises `drowsy_margin` live (tested). OFF BY DEFAULT because the evidence
+//   is one block from one person.
+//
 // GUARD DEBOUNCE (high-beta and theta mutes; control `guard_debounce`,
 //   default 100 ms, range 4-300 ms, resolve-time only). A percentile
 //   guard sits at its own threshold by construction, so on real signal it
@@ -322,7 +368,9 @@
 //     `bandpower` to a debounced, smoothed 65-100 Hz envelope. Eye-movement
 //     guard added (`eye_guard`, default on; its limit is 2x the warm-up level;
 //     `eye_guard = "off"` is tested sample for sample against the file
-//     without the guard). The corpus figures above are 1.1.0's.
+//     without the guard). Drowsiness guard added, off by default
+//     (`drowsy_guard`; see DROWSINESS GUARD). The corpus figures above are
+//     1.1.0's.
 //
 // SUPERSEDES `smr.refrain` in intent but NOT by retirement: anyone already
 //   assigned that protocol keeps running what they were assigned. Retiring it
@@ -359,6 +407,7 @@ protocol "smr_consolidated" {
       "hbeta_guard_margin", "theta_guard_margin", "emg_guard_margin",
       "hbeta_guard_uv", "theta_guard_uv", "emg_guard_uv",
       "guard_debounce",
+      "drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv",
       "eye_guard", "eye_guard_margin", "eye_guard_uv",
       "smr_threshold_uv",
     ]
@@ -507,6 +556,30 @@ protocol "smr_consolidated" {
   }
   inhibit "theta" {
     metric    = hold_for(condition: above("theta_guard_level", "theta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
+  }
+
+  // Drowsiness guard (see DROWSINESS GUARD in the header): a held limit on
+  // the SLOW theta trend. Blinks lift theta for half a second; a sustained
+  // rise in slow activity lifts it for tens of seconds - so the guard watches
+  // `theta_envelope` through a `drowsy_window` exponential average, against
+  // the warm-up median of that average x `drowsy_margin`. Held by design, not
+  // following `guard_style`: a rolling percentile would forgive exactly the
+  // sustained rise this is for.
+  derive "theta_slow" {
+    from = "theta_envelope"
+    pipeline = [ smooth(tau: drowsy_window) ]
+  }
+  derive "drowsy_guard_level" {
+    formula = "theta_slow" / drowsy_margin
+  }
+  threshold "drowsy_guard_t" {
+    signal = "drowsy_guard_level"
+    type   = absolute(value: drowsy_guard == "on" ? drowsy_guard_uv : 1000000000 uV)
+  }
+  inhibit "drowsy" {
+    metric    = hold_for(condition: above("drowsy_guard_level", "drowsy_guard_t"), duration: guard_debounce)
     threshold = absolute(value: 0.5)
     action    = mute(release: 200 ms)
   }
@@ -810,6 +883,41 @@ protocol "smr_consolidated" {
       live_tunable = true
       seed = percentile {
         from       = "emg_smooth"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+
+    // --- Advanced: drowsiness guard (see DROWSINESS GUARD in the header) ---
+    // Off by default: measured on one drowsy block only (see the header).
+    drowsy_guard = mode {
+      choices = ["off", "on"]
+      default = "off"
+      label   = "Drowsiness guard"
+    }
+    // The averaging window of the slow theta trend. Resolve-time only.
+    drowsy_window = duration {
+      default      = 30 s
+      range        = (5 s, 60 s)
+      label        = "Drowsiness window"
+      live_tunable = false
+    }
+    // How far the slow theta trend must rise over its warm-up median. Live.
+    drowsy_margin = number {
+      default      = 1.4
+      range        = (1.1, 2.0)
+      label        = "Drowsiness limit (x warm-up level)"
+      live_tunable = true
+    }
+    // The warm-up median of the slow theta trend, seeded and held. A large
+    // transient early in the seed window loosens it (see the header).
+    drowsy_guard_uv = voltage {
+      default      = 5.0 uV
+      range        = (0.5 uV, 60 uV)
+      label        = "Drowsiness base level"
+      live_tunable = true
+      seed = percentile {
+        from       = "theta_slow"
         window     = 60 s
         target_pct = 50
       }
