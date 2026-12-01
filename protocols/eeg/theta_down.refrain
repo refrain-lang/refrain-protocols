@@ -307,7 +307,8 @@
 //   sample for sample the un-debounced ones (tested at 250 Hz only).
 //
 // EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
-//   `eye_guard` and `eye_guard_uv`; one self-contained block, written to be
+//   `eye_guard`, `eye_guard_margin`, `eye_guard_uv` and `eye_guard_floor_uv`;
+//   one self-contained block, written to be
 //   lifted into other protocols). A blink is a 50-200 uV slow transient with
 //   real 4-7 Hz content: a 100 uV, 0.3 s blink-shaped bump drives the theta
 //   envelope to about 13.4 uV against a 3 uV threshold for about 0.63 s (one-off
@@ -332,11 +333,12 @@
 //   theta reading (re-measured 2026-12-01); 1.0.0 figures at its 340 ms.
 //     - ON THE TESTS' STEADY SIGNAL (pinned, both backends): a 100 uV blink
 //       moved the tone 0.87 from its pre-blink value at 1.0.0 and moves it
-//       0.005 now (the test allows 0.03). The tone is held from 96 to 1784 ms
-//       after blink onset and follows theta again from there, sample for
-//       sample what the `flag()` file plays. That 1.7 s is the long end: this
-//       signal's eye band is nearly silent, so the guard's limit is low and it
-//       stays up longest.
+//       0.047 now (the test allows 0.06). The tone is held from 160 to 1264
+//       ms after blink onset and follows theta again from there, sample for
+//       sample what the `flag()` file plays. This signal's eye band is nearly
+//       silent, so the limit here is the 7 uV floor (see THE FLOOR UNDER THE
+//       LIMIT): before the floor the guard rose at 96 ms and the tone moved
+//       0.005, held for 1.7 s.
 //     - ON A REALISTIC SLOW-ACTIVITY FLOOR (1.3-4 Hz noise at 8 uV rms, as on
 //       both real recordings; 20 noise seeds, Rust; one-off measurements,
 //       2026-12-01, NOT pinned). The floor moves the tone by itself, so the
@@ -438,7 +440,8 @@
 //       also ignores small bumps. Not `bandpower`: as an inhibit metric it is
 //       in uV2, which no control kind can carry, and the Rust core refuses it
 //       as a derive stage.
-//     - limit: RELATIVE to the warm-up - `eye_guard_uv`, the warm-up median
+//     - limit: RELATIVE to the warm-up, with an absolute floor under it (7
+//       uV; see THE FLOOR UNDER THE LIMIT) - `eye_guard_uv`, the warm-up median
 //       of `eye_level` (seeded, held, live-tunable), times `eye_guard_margin`
 //       (default 2.0, range 1.2-6, live). It replaced a FIXED 11 uV limit: in
 //       a live session the trainee's slow-activity level sat at 11 uV and that
@@ -505,25 +508,61 @@
 //       ~0.2 s) still fire it, correctly: they are artifacts too.
 //   What it does not catch: slow drifts and wobble below about 1.3 Hz, and eye
 //   movements or blinks that stay under 2x the warm-up level.
-//   A REAL THETA RISE CAN LATCH THE HOLD WHEN THE WARM-UP HAD ALMOST NO SLOW
-//   ACTIVITY. The limit is twice the warm-up's slow level, and theta leaks a
-//   little into 1.3-4 Hz. Synthetic, theta stepped from 1.5 uV to the level
-//   shown and held 20 s, share of that time the tone was held (3 seeds, Rust,
-//   2026-12-01; the first row is pinned by a test at 9 uV):
+//   THE FLOOR UNDER THE LIMIT (`eye_guard_floor_uv`, 7 uV, live; 0 turns it
+//   off). The limit is the larger of the relative one (warm-up median x
+//   margin) and this floor. Written as two conditions that must both hold -
+//   level / margin over the median, level over the floor - because the engine
+//   has no `max`; each has a declared threshold (`threshold/eye_guard_t`,
+//   `threshold/eye_floor_t`, two new taps). The guard has no baseline/adaptive
+//   style of its own, so the floor applies whatever `guard_style` and
+//   `emg_guard_style` are (tested in both).
+//   WHY: A RELATIVE LIMIT ALONE COULD LATCH THE HOLD ON REAL THETA. Theta
+//   leaks a little into 1.3-4 Hz. After a warm-up with almost no slow
+//   activity the relative limit sat so low that a real theta rise kept the
+//   guard up, and the hold then kept the tone at its low-theta level, credit
+//   paused, for as long as theta stayed high: the opposite of the feedback.
+//   Synthetic, theta stepped from 1.5 uV to the level shown and held 20 s,
+//   share of that time the tone was held, WITHOUT a floor / WITH the 7 uV
+//   floor (3 seeds, Rust, 2026-12-01; the bare-signal row with the floor is
+//   pinned at 9 and 20 uV on both backends):
 //
-//     warm-up slow level (median)   theta 4.5   6 uV    9 uV    12 uV
-//     0.64 uV (the bare test signal)   0%       100%    100%    100%
-//     0.88 uV                          4%        18%    100%    100%
-//     1.45 uV                          5%         8%     24%     76%
-//     2.73 uV                          6%         6%      8%     12%
-//     5.37 uV (as on real recordings)  6%         6%      6%      6%
+//     warm-up slow level      theta 6 uV    9 uV       12 uV      20 uV
+//     0.64 uV (bare signal)   100 / 0%      100 / 0%   100 / 0%   100 / 0%
+//     0.88 uV                  18 / 0%      100 / 0%   100 / 0%   100 / 0%
+//     1.45 uV                   7 / 0%       24 / 0%    76 / 0%   100 / 0%
+//     2.73 uV                   6 / 0%        8 / 0%    11 / 0%    53 / 5%
+//     3.39 uV                   6 / 5%        7 / 6%     8 / 7%    26 / 20%
+//     4.05 uV                   6 / 6%        6 / 6%     8 / 8%    14 / 14%
+//     5.37 uV (as recorded)     6 / 6%        6 / 6%     6 / 6%    10 / 10%
 //
-//   When it latches the tone stays at its low-theta level and credit stays
-//   paused for as long as theta stays up: the opposite of the feedback. The
-//   two recordings measured sat near 5.4 uV, where it does not happen; a
-//   warm-up level under about 1.5 uV would be needed. Under `flag()` the same
-//   leak paused credit only while the guard itself was on (45% of the time at
-//   6 uV on the bare signal) and never touched the tone.
+//   WHY 7 uV, AND WHAT IT DOES NOT DO. Swept 0-10 uV (by applying each floor
+//   to the recorded slow level of the same runs; the committed 7 uV re-run on
+//   the engine, both backends). Held share at the worst warm-up level, and
+//   what a blink on the bare signal still does to the tone (heard, median):
+//
+//     floor                      0     4     5     6     7     8     9     10 uV
+//     worst held, rise to 12 uV  100%  11%   11%   8%    8%    8%    6%    6%
+//     worst held, rise to 20 uV  100%  100%  53%   29%   20%   14%   10%   10%
+//     100 uV blink, bare signal  .002  .005  .011  .025  .040  .060  .084  .114
+//     50 uV blink, bare signal   .001  .022  .043  .079  .32   .38   -     .46
+//
+//   NO FLOOR DOES EVERYTHING. For rises up to 12 uV, 4 uV is already enough.
+//   For a 20 uV rise the worst case is not the quietest warm-up but a
+//   middling one (3.4-4 uV), where the RELATIVE limit is 7-8 uV and decides.
+//   Bringing every warm-up level down to what an ordinary one gives (10%)
+//   takes a floor of 9 uV, and there a 100 uV blink on a quiet contact moves
+//   the tone 0.08 (over 0.1 in 3 of 23 runs at warm-up levels up to 1.45 uV).
+//   7 uV is the smallest floor that leaves no warm-up level held more than
+//   20% on a 20 uV rise and none over 8% up to 12 uV, with a 100 uV blink on
+//   the bare signal still under 0.05. 8 uV is the nearest alternative (14%,
+//   blink 0.06).
+//   ITS COSTS: on a quiet contact the guard rises later (160 ms against 96 ms
+//   for a 100 uV blink on the bare signal), so that blink moves the tone 0.04
+//   where it moved 0.005; and a 50 uV blink there is now mostly missed (0.32),
+//   as it already was on a realistic floor (0.27). On the realistic floor
+//   itself nothing changes at all - the relative limit (about 10.7 uV) is
+//   above the floor - and every blink figure above is identical (re-run).
+//   A 20 uV rise after a 3.4-4 uV warm-up is still held 14-20% of the time.
 //   What it cannot tell apart: a blink from genuine large slow (delta)
 //   activity above the limit - both hold the tone and freeze credit.
 //   `eye_guard = "off"` pins
@@ -560,7 +599,10 @@
 //     through the blink and for 200 ms after; credit paused as before, for
 //     200 ms longer per event). Needs Refrain 0.29. `theta_latency` default
 //     340 -> 400 ms, so that the guard is usually up before a blink reaches
-//     the tone (range unchanged, 340-600 ms). Nothing else changed.
+//     the tone (range unchanged, 340-600 ms). An absolute floor under the
+//     guard's limit (`eye_guard_floor_uv`, 7 uV), so that a warm-up with
+//     almost no slow activity cannot leave the hold latched on a real theta
+//     rise; two new threshold taps. Nothing else changed.
 //
 // WHAT HAS NOT BEEN ESTABLISHED
 //   - THE HOLD HAS NOT BEEN HEARD OR REPLAYED. Its figures are synthetic
@@ -610,7 +652,7 @@ protocol "theta_down" {
       "hbeta_guard_margin", "emg_guard_margin",
       "hbeta_guard_uv", "emg_guard_uv",
       "guard_debounce",
-      "eye_guard", "eye_guard_margin", "eye_guard_uv",
+      "eye_guard", "eye_guard_margin", "eye_guard_uv", "eye_guard_floor_uv",
       "theta_threshold_uv",
     ]
   }
@@ -719,8 +761,8 @@ protocol "theta_down" {
     action    = mute(release: 200 ms)
   }
 
-  // --- Eye-movement guard (self-contained: this derive, this inhibit and the
-  // `eye_guard` / `eye_guard_uv` controls; see the header) ---
+  // --- Eye-movement guard (self-contained: these derives and thresholds, this
+  // inhibit and the `eye_guard*` controls; see the header) ---
   // Slow-wave amplitude in uV: band-limit to 1.3-4 Hz (above slow contact
   // wobble), rectify, then a 200 ms exponential average - fast to rise on a
   // blink, slow enough to outlast the tail it leaves in the theta envelope.
@@ -740,14 +782,32 @@ protocol "theta_down" {
     formula = "eye_level" / eye_guard_margin
   }
 
+  // THE LIMIT IS THE LARGER OF TWO: the relative one (warm-up median x
+  // margin) and an absolute floor, `eye_guard_floor_uv`. The engine has no
+  // `max`, so the guard asks for both instead - "level / margin over the
+  // median" AND "level over the floor" - which is the same thing. Each limit
+  // is a declared threshold so the conditions can name it. On/off is folded
+  // into the relative one's `value` the way `artifact_guard` folds its own.
+  // The floor is there because the guard HOLDS the tone: after a warm-up with
+  // almost no slow activity the relative limit alone sat so low that a real
+  // theta rise kept the guard up and the tone frozen (see the header).
+  threshold "eye_guard_t" {
+    signal = "eye_guard_level"
+    type   = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+  }
+  threshold "eye_floor_t" {
+    signal = "eye_level"
+    type   = absolute(value: eye_guard_floor_uv)
+  }
+
   // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak,
   // and `hold` keeps the tone at the value it had before the guard rose, for
   // as long as the guard is up plus the 200 ms release (the header has the
-  // measurements behind 200 ms, and why not `mute` or `freeze`). On/off folded
-  // inside the `value` argument the way `artifact_guard` folds its own.
+  // measurements behind 200 ms, and why not `mute` or `freeze`).
+  // `absolute(value: 0.5)` reads the conditions' true/false.
   inhibit "eye" {
-    metric    = linear("eye_guard_level", midpoint: 0 uV, slope: 1)
-    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+    metric    = all_of([above("eye_guard_level", "eye_guard_t"), above("eye_level", "eye_floor_t")])
+    threshold = absolute(value: 0.5)
     action    = hold(release: 200 ms)
     kind      = "artifact"
   }
@@ -933,6 +993,14 @@ protocol "theta_down" {
       default      = 2
       range        = (1.2, 6)
       label        = "Eye-movement limit (x warm-up median)"
+      live_tunable = true
+    }
+    // The lowest the limit may be, whatever the warm-up measured (see the
+    // header: 7 uV by measurement). Live. 0 turns the floor off.
+    eye_guard_floor_uv = voltage {
+      default      = 7 uV
+      range        = (0 uV, 50 uV)
+      label        = "Eye-movement limit, lowest allowed"
       live_tunable = true
     }
     // The warm-up median of `eye_level`, seeded and held; live-tunable. The

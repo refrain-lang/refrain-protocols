@@ -70,11 +70,11 @@ the blink from being scored. What that looks like, on synthetic blinks:
 
 | | Before (1.0.0) | Now (1.1.0) |
 | --- | --- | --- |
-| Tone change through a 100 uV blink, steady test signal | 0.87 | 0.005 (tested) |
+| Tone change through a 100 uV blink, steady test signal (a very quiet contact) | 0.87 | 0.047 (tested) |
 | Blink-caused tone change still heard, realistic slow-activity floor, 100 uV (median of 20 runs / worst) | 0.79 / 0.89 | 0.01 / 0.32 |
 | Same change, 200 uV | 0.88 / 0.93 | 0.01 / 0.02 |
 | Same change, 50 uV | 0.65 / 0.80 | 0.27 / 0.59 |
-| Time the tone is held per 100 uV blink | none | about 1.0 s (up to 1.5 s; 1.7 s on the steady test signal) |
+| Time the tone is held per 100 uV blink | none | about 1.0 s (up to 1.5 s; 1.1 s on the steady test signal) |
 | Share of time held, one 100 uV blink every 3 s | none | 39% |
 | Share of time held, quiet slow activity and no blinks | none | 5.6% |
 
@@ -112,6 +112,7 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
 | `hbeta_guard_margin`, `emg_guard_margin` | 2.0, 1.5 | how far over its warm-up level a guard's reading must go to cut the tone; live |
 | `*_guard_uv` | seeded from the warm-up | the guard's base level (warm-up median); the limit is this times the margin; live |
 | `hbeta_inhibit_rate`, `artifact_strictness` | 95, 95 | adaptive style only - they do nothing in the default held style |
+| `eye_guard_floor_uv` | 7 uV | the lowest the eye guard's limit may be, whatever the warm-up measured; live. Lower catches smaller blinks on a very quiet contact and brings back the risk in the note below; 0 turns the floor off |
 | `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); live. A higher margin holds the tone less often and lets more blinks through. The 200 ms the hold lasts after the guard lets go is fixed in the file |
 | `guard_debounce` | 100 ms | how long an excursion must last before a guard cuts the tone; fixed when compiled |
 | `artifact_guard` | on | "off" disables the muscle guard |
@@ -148,15 +149,30 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
   28-59% on-time - and the tone is held still for at least that share of the
   session; the muscle limit and the theta threshold become very loose. Always
   run the warm-up.
-- **A very quiet warm-up can make the hold latch on real theta.** The eye
-  guard's limit is twice the slow-activity level in the warm-up. If that
-  level is unusually low (under about 1.5 uV; the two recordings measured sat
-  near 5.4 uV), a real rise in theta leaks enough into the guard's band to
-  keep it on, and the tone then stays at its low-theta level while theta is
-  high. Synthetic test: with a warm-up level of 0.9 uV, a rise to 9 uV held
-  the tone the whole time; at 2.7 uV, 8% of the time. If the tone does not
-  fall when theta clearly rises, raise `eye_guard_margin` or the base level
-  `eye_guard_uv`.
+- **The eye guard's limit has a floor, so a very quiet warm-up cannot freeze
+  the tone on real theta.** The limit is twice the slow-activity level in the
+  warm-up, but never lower than `eye_guard_floor_uv` (7 uV). Without the
+  floor, a warm-up with unusually little slow activity (under about 1.5 uV;
+  the two recordings measured sat near 5.4 uV) set the limit so low that a
+  real rise in theta kept the guard on, and the tone stayed at its low-theta
+  level while theta was high. Synthetic test, share of a raised-theta stretch
+  with the tone held, without / with the floor:
+
+  | Warm-up slow level | Theta rises to 9 uV | to 12 uV | to 20 uV |
+  | --- | --- | --- | --- |
+  | 0.6 uV | 100% / 0% | 100% / 0% | 100% / 0% |
+  | 1.5 uV | 24% / 0% | 76% / 0% | 100% / 0% |
+  | 2.7 uV | 8% / 0% | 11% / 0% | 53% / 5% |
+  | 3.4 uV | 7% / 6% | 8% / 7% | 26% / 20% |
+  | 5.4 uV (as recorded) | 6% / 6% | 6% / 6% | 10% / 10% |
+
+  What the floor costs: on a very quiet contact the guard reacts a little
+  later, so a 100 uV blink there moves the tone 0.04 (0.005 without the
+  floor), and a 50 uV blink there is mostly missed, as it already is on an
+  ordinary contact. On an ordinary contact nothing changes. What it does not
+  fix: a very large theta rise (20 uV) after a middling warm-up (3.4-4 uV) is
+  still held 14-20% of the time; there the relative limit decides, not the
+  floor.
 - **If the tone seems stuck.** A tone that sits at one level while the
   trainee's state is clearly changing is probably being held by the eye
   guard (the host's `held` indicator, where it has one, confirms it). Check
@@ -219,5 +235,6 @@ a session. Nothing here establishes a benefit of training.
 - 1.1.0 (2026-12-01): the eye guard holds the tone through a blink (it only
   paused reward credit before, and the tone dipped). The theta reading's
   delay goes from 340 to 400 ms so the guard is usually up before a blink
-  reaches the tone. Needs Refrain 0.29.
+  reaches the tone. The eye guard's limit gets a 7 uV floor
+  (`eye_guard_floor_uv`). Needs Refrain 0.29.
 - 1.0.0 (2026-11-30): first version.

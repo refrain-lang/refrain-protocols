@@ -146,13 +146,8 @@ def _window(streams: dict, start_s: float, end_s: float) -> dict:
 WARMUP = (WARMUP_S, 5.0, 3.0, 1.5)
 
 
-def _session(run_segments, backend, *, blink_at=None, blink_uv=0.0, fine=None,
-             slow_uv: float = 0.0, **bindings):
-    """`slow_uv` adds 1.3-4 Hz noise at that rms, so the eye guard's relative
-    limit has a slow-activity level to be relative to (see SLOW below)."""
+def _session(run_segments, backend, *, blink_at=None, blink_uv=0.0, fine=None, **bindings):
     x = _signal([WARMUP, *run_segments])
-    if slow_uv:
-        x += eye_floor(len(x), rms=slow_uv)
     if blink_at is not None and blink_uv:
         n = int(0.3 * FS)
         at = int(blink_at * FS)
@@ -209,18 +204,9 @@ def test_chime_is_unbound():
 # --------------------------------------------------------------------------
 # the tone follows theta, and only theta
 # --------------------------------------------------------------------------
-# A little slow activity (2 uV rms at 1.3-4 Hz; the eye reading's warm-up
-# median is then about 1.45 uV, a quarter of what real recordings showed).
-# The bare test signal has almost none (median 0.64 uV), so the eye guard's
-# limit sits at 1.3 uV, 6 uV of theta leaks past it on its own, and since the
-# guard holds the tone a theta step is then frozen out - see
-# test_a_theta_rise_on_a_silent_slow_band_latches_the_hold.
-SLOW = 2.0
-
-
 @pytest.mark.parametrize("backend", _backends())
 def test_tone_rises_when_theta_falls(backend):
-    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend, slow_uv=SLOW)
+    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend)
     # Skip the first second of each segment: the envelope's own delay.
     low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
     high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
@@ -473,7 +459,7 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
     # it lowers the tone and drops the reward with the guard on.
     s = _session(
         [(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend,
-        fine=(WARMUP_S + 9.0, WARMUP_S + 14.0), slow_uv=SLOW, eye_guard="on",
+        fine=(WARMUP_S + 9.0, WARMUP_S + 14.0), eye_guard="on",
     )
     low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
     high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
@@ -485,22 +471,63 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
     assert _window(e, WARMUP_S, WARMUP_S + 20)["inhibit/eye"].mean() <= 0.03
 
 
+# THE LIMIT HAS AN ABSOLUTE FLOOR (`eye_guard_floor_uv`, 7 uV). The limit is
+# twice the warm-up's slow-activity level, and this signal's warm-up has almost
+# none (median 0.64 uV, so 1.3 uV). Without a floor a real theta rise leaked
+# enough into 1.3-4 Hz to keep the guard up, and the hold then kept the tone at
+# its low-theta level for as long as theta stayed high (measured: held 100% of
+# the time from 6 uV up). The guard now also needs the slow level over the
+# floor: `all_of([above(level / margin, median), above(level, floor)])`, which
+# is "over max(median x margin, floor)".
 @pytest.mark.parametrize("backend", _backends())
-def test_a_theta_rise_on_a_silent_slow_band_latches_the_hold(backend):
-    # A KNOWN LIMIT, pinned so it is not rediscovered: the guard's limit is
-    # twice the warm-up's slow-activity level. With almost none in the warm-up
-    # (this signal: median 0.64 uV, limit 1.3 uV) a real theta rise to 9 uV
-    # leaks enough into 1.3-4 Hz to keep the guard up, and the hold then keeps
-    # the tone at its low-theta level for as long as theta stays high. With
-    # 2 uV rms of slow activity the same rise is followed (the tests above).
-    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 9.0, 0.5)], backend,
-                 fine=(WARMUP_S + 10.0, WARMUP_S + 20.0))
-    low = _window(s, WARMUP_S + 1, WARMUP_S + 10)["output/audio_gain"].mean()
+@pytest.mark.parametrize("style", ["baseline", "adaptive"])
+@pytest.mark.parametrize("theta_uv", [9.0, 20.0])
+def test_a_theta_rise_on_a_silent_slow_band_does_not_latch_the_hold(backend, style, theta_uv):
+    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, theta_uv, 0.5)], backend,
+                 fine=(WARMUP_S + 10.0, WARMUP_S + 20.0),
+                 guard_style=style, emg_guard_style=style)
+    low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
     high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
-    assert (high["held"] > 0.5).mean() >= 0.95
-    assert not high["muted"].any()
-    assert abs(high["output/audio_gain"].mean() - low) < 0.1, (
-        "the tone followed theta - the latch is gone; rewrite the header's note")
+    # Measured: never held (0.0%); with no floor, held the whole time.
+    assert (high["held"] > 0.5).mean() <= 0.05
+    assert not high["inhibit/eye"].any()
+    assert high["output/audio_gain"].mean() < low["output/audio_gain"].mean() - 0.5
+    assert (high["reward.event.holds"] > 0.5).mean() <= 0.05
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_the_eye_limit_is_the_larger_of_the_relative_limit_and_the_floor(backend):
+    # Sample for sample, on the bare signal (the floor decides) and on the
+    # realistic floor (the relative limit decides), with a blink in each; and
+    # the floor is live: lowered to 0.5 uV mid-run it stops deciding.
+    for realistic in (False, True):
+        x = _signal([WARMUP, (20.0, 5.0, 9.0, 0.5)])
+        if realistic:
+            x += eye_floor(len(x))
+        n, at = int(0.3 * FS), int(BLINK_AT * FS)
+        x[at: at + n] += 100.0 * np.sin(np.pi * np.arange(n) / n) ** 2
+        ir = _ir(artifact_guard="off")
+        j = ir_to_json_obj(ir)["controls"]
+        floor, margin = _num(j["eye_guard_floor_uv"]["default"]), _num(j["eye_guard_margin"]["default"])
+        assert floor == 7.0
+        change_at = WARMUP_S + 15.0
+        s = _run(ir, x, backend, fine=(WARMUP_S, WARMUP_S + 20.0),
+                 schedule={change_at: {"eye_guard_floor_uv": 0.5}})
+        median = s["_seeds"]["eye_guard_uv"]["value"]
+        w = _window(s, WARMUP_S, WARMUP_S + 20.0)
+        t = np.arange(len(w["eye_level"])) / FS + WARMUP_S
+        limit = np.where(t < change_at, max(margin * median, floor), max(margin * median, 0.5))
+        want = w["eye_level"] > limit
+        np.testing.assert_array_equal(w["inhibit/eye"] > 0.5, want)
+        before = want[t < change_at]
+        assert before.any(), "the blink did not trip the guard"
+        if realistic:
+            assert margin * median > floor, "this run is meant to be decided by the relative limit"
+        else:
+            # 9 uV of theta sits between the relative limit and the floor: off
+            # while the floor is 7 uV (but for the blink), on once it is 0.5 uV.
+            assert before.mean() <= 0.15
+            assert want[t >= change_at + 1.0].mean() >= 0.95
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -534,7 +561,7 @@ def hold_blink(path: Path, backend: str, *, src: str | None = None,
                muscle: bool = False) -> dict:
     """A 100 uV, 0.3 s blink at BLINK_AT on the steady test signal, read sample by sample.
 
-    `muscle` adds a 0.4 s, 10 uV burst at 75 Hz from MUSCLE_AT with the
+    `muscle` adds a 0.2 s, 5 uV burst at 75 Hz from MUSCLE_AT with the
     muscle guard on; otherwise that guard is off, as in every other blink
     test.
     """
@@ -544,8 +571,8 @@ def hold_blink(path: Path, backend: str, *, src: str | None = None,
     x[at: at + n] += 100.0 * np.sin(np.pi * np.arange(n) / n) ** 2
     if muscle:
         t = np.arange(len(x)) / FS
-        m = (t >= MUSCLE_AT) & (t < MUSCLE_AT + 0.4)
-        x[m] += 10.0 * np.hanning(m.sum()) * np.sin(2 * np.pi * 75.0 * t[m])
+        m = (t >= MUSCLE_AT) & (t < MUSCLE_AT + 0.2)
+        x[m] += 5.0 * np.hanning(m.sum()) * np.sin(2 * np.pi * 75.0 * t[m])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
     ir = resolve(ast, BRAINBIT, bindings=None if muscle else {"artifact_guard": "off"})
     s = _run(ir, x, backend, fine=BLINK_WINDOW)
@@ -585,8 +612,8 @@ def assert_a_blink_does_not_move_the_tone(backend: str, path: Path, *, flag_move
     f = hold_blink(path, backend, src=flag_copy(path))
     wf = _after_onset(f, 1.8)
     assert np.abs(wf["output/audio_gain"][audible] - pre).max() >= flag_moves
-    # Released within 2 s of the blink's start (measured 1.78 s on this
-    # signal, whose silent eye band keeps the guard up longest), and from
+    # Released within 2 s of the blink's start (measured 1.26 s on this
+    # signal), and from
     # there to the end of the run the tone is the flag copy's.
     released = at + int(2.0 * FS)
     assert not (s["held"][released:] > 0.5).any(), "the hold did not let go"
@@ -598,7 +625,7 @@ def assert_held_is_up_through_a_blink_and_muted_is_not(backend: str, path: Path)
     s = hold_blink(path, backend)
     before = _window(s, BLINK_AT - 0.5, BLINK_AT)
     assert not before["held"].any() and not before["muted"].any()
-    # Measured: the guard is on from 96 ms after onset on this signal.
+    # Measured: the guard is on from 160 to 1064 ms after onset on this signal.
     during = _window(s, BLINK_AT + 0.2, BLINK_AT + 1.0)
     assert (during["held"] > 0.5).all()
     f = hold_blink(path, backend, src=flag_copy(path))
@@ -619,8 +646,8 @@ def assert_a_muscle_mute_during_a_hold_still_silences(backend: str, path: Path) 
     """Zero wins: a muscle mute inside the hold cuts the tone, then the hold resumes.
 
     The 75 Hz burst starts 0.1 s after the blink, so its mute falls inside
-    the blink's hold (measured: hold 96-1784 ms after onset, muscle mute
-    296-1444 ms). While the muscle mute and the hold are both up the tone is 0
+    the blink's hold (measured: hold 160-1264 ms after onset, muscle mute
+    284-1092 ms). While the muscle mute and the hold are both up the tone is 0
     and `muted` is true; when the mute lets go with the hold still up, the
     tone comes back at the value from before the hold, not at the mute's zero.
     """
@@ -636,7 +663,7 @@ def assert_a_muscle_mute_during_a_hold_still_silences(backend: str, path: Path) 
     after = np.zeros_like(held)
     after[np.flatnonzero(both)[-1] + 1:] = True
     resumed = after & held & ~muted
-    assert resumed.sum() >= int(0.2 * FS), resumed.sum()
+    assert resumed.sum() >= int(0.1 * FS), resumed.sum()
     assert (w["output/audio_gain"][resumed] == want).all()
 
 
@@ -669,7 +696,10 @@ def assert_scoring_through_a_blink_is_unchanged(backend: str, path: Path, *, run
 
 @pytest.mark.parametrize("backend", _backends())
 def test_a_blink_does_not_move_the_tone(backend):
-    assert_a_blink_does_not_move_the_tone(backend, PATH, flag_moves=0.5)
+    # 0.06, not 0.03: on this signal the 7 uV floor decides the limit, so the
+    # guard rises about 160 ms after onset where the relative limit alone had
+    # it at 96 ms, and the tone has moved 0.04 by then (measured).
+    assert_a_blink_does_not_move_the_tone(backend, PATH, flag_moves=0.5, within=0.06)
     # Nothing but the hold is involved here: no mute fires through the blink.
     assert not _after_onset(hold_blink(PATH, backend), 1.8)["muted"].any()
 

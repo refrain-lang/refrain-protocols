@@ -1554,6 +1554,7 @@
           "eye_guard",
           "eye_guard_margin",
           "eye_guard_uv",
+          "eye_guard_floor_uv",
           "theta_threshold_uv"
         ]
       }

@@ -96,21 +96,24 @@ def test_version_is_1_2_0():
 
 
 def test_eye_guard_block_is_the_same_as_theta_down():
-    # One block, lifted between files: the derive, the inhibit and both
-    # controls must resolve identically in both, so a retune of one is a
-    # deliberate edit of both. The one intended difference is the inhibit's
-    # ACTION: theta_down 1.1.0 holds the tone (`hold(release: 200 ms)`), this
-    # file still flags - here a large blink is silenced by the theta mute,
-    # which wins over a hold, so a hold would not be heard.
+    # One detector, lifted between files: the two derives and both seeded
+    # controls must resolve identically, so a retune of one is a deliberate
+    # edit of both. The INHIBIT differs on purpose. theta_down 1.1.0 holds the
+    # tone (`hold(release: 200 ms)`) and, because a hold that latches freezes
+    # the feedback, puts an absolute floor under the limit (an `all_of` of the
+    # relative limit and `eye_guard_floor_uv`). This file still flags against
+    # the relative limit alone: here a large blink is silenced by the theta
+    # mute, which wins over a hold, and a flag that stays up costs only credit.
     def block(path):
         ir = ir_to_json_obj(resolve(refrain.parse_file(str(path)), Q21))
-        eye = dict(ir["inhibits"]["eye"])
-        action = (eye.pop("action_kind"), eye.pop("action_release_ms", None))
-        assert action == (("hold", 200.0) if path == THETA_DOWN else ("flag", None)), action
+        eye = ir["inhibits"]["eye"]
+        got = (eye["action_kind"], eye.get("action_release_ms"), eye["metric"]["callee"], eye["kind"])
+        want = ("hold", 200.0, "all_of", "artifact") if path == THETA_DOWN else (
+            "flag", None, "linear", "artifact")
+        assert got == want, (path.name, got)
         return (
             ir["derives"]["eye_level"],
             ir["derives"]["eye_guard_level"],
-            eye,
             ir["controls"]["eye_guard_uv"],
             ir["controls"]["eye_guard_margin"],
         )
