@@ -40,17 +40,21 @@ The reward condition is
 dwell(all_of([ above(up_envelope, up_t),
                below(alpha_envelope, alpha_t),
                below(high_beta_envelope, hbeta_t) ]),
-      duration: 100 ms, tolerance: 80 ms)
+      duration: 304 ms, tolerance: 300 ms)
 ```
 
 so the tone plays only while 13-15 Hz is above its threshold and both 8-12 Hz
 and 20-30 Hz are below theirs. There is no inhibit of any kind: no eye, drowsiness
 or muscle guard.
 
-The two timings are a de-bounce, not a criterion. The rule must be true for 100
-ms before the tone starts, and a dip of up to 80 ms does not stop a tone already
-sounding. Without them the tone switched on and off 200-320 times a minute on
-the recordings measured.
+The two timings smooth the gate, which would otherwise switch 200-320 times a
+minute on the recordings measured. The rule must be true for 304 ms before the
+tone starts, and once sounding the tone survives any stretch of up to 300 ms in
+which the rule is false. A dwell cannot forgive a dip as long as its own start
+requirement, so the two cannot be set apart. The cost: about half the time the
+tone sounds, the unsmoothed rule is in fact false (47-53% of tone time had the
+rule true). The tone starts about 0.3 s after the rule comes true and runs on
+about 0.3 s after it goes false.
 
 ### How well the bands separate
 
@@ -93,9 +97,9 @@ Advanced.
 | Control | Default | Range | Live | Effect |
 | --- | --- | --- | --- | --- |
 | `threshold_style` | baseline | baseline / adaptive | no | Baseline: thresholds read from the last minute of the warm-up and held. Adaptive: each follows its band's last 2 minutes |
-| `up_reward_pct` | 20 | 15-85 | yes | Stored as a percentile: 20 means 13-15 Hz is above its threshold 80% of the time. The recorder shows it as 80 |
-| `alpha_inhibit_rate` | 80 | 15-95 | yes | 8-12 Hz is below its threshold 80% of the time |
-| `hbeta_inhibit_rate` | 85 | 15-95 | yes | 20-30 Hz is below its threshold 85% of the time |
+| `up_reward_pct` | 28 | 15-85 | yes | Stored as a percentile: 28 means 13-15 Hz is above its threshold 72% of the time. The recorder shows it as 72 |
+| `alpha_inhibit_rate` | 75 | 15-95 | yes | 8-12 Hz is below its threshold 75% of the time |
+| `hbeta_inhibit_rate` | 80 | 15-95 | yes | 20-30 Hz is below its threshold 80% of the time |
 | `site` | Fz | placement | no | Training site |
 | `up_lo_hz` `up_hi_hz` | 13, 15 Hz | 1-45 | no | 13-15 Hz band edges |
 | `alpha_lo_hz` `alpha_hi_hz` | 8, 12 Hz | 1-45 | no | 8-12 Hz band edges |
@@ -110,12 +114,14 @@ a band below its default width can make refrain refuse the latency.
 
 ## Practitioner notes
 
-- The three rates multiply, roughly, into the time the tone sounds. On the
-  measured recordings the defaults gave 39-58% of the block with baseline
-  thresholds. Raising any rate makes the tone sound more.
-- The tone stutters: about 60-75 interruptions a minute at the defaults. That is
-  mostly the signal, not the filter (a zero-phase reference switched 120-145
-  times a minute at the same thresholds).
+- The three rates multiply, roughly, into the time the rule is true (33-47% of
+  the block on the measured recordings); the forgiveness lifts the time the tone
+  sounds to 41-64% with baseline thresholds. Raising any rate makes it sound more.
+- The tone holds for about a second at a time and drops out about 22 times a
+  minute (16-23 per recording). Before the 300 ms forgiveness it was 59-76 with
+  a 100 ms / 80 ms setting and 200-320 with none. Much of that is the signal, not
+  the filter (a zero-phase reference switched 120-145 times a minute at the same
+  thresholds).
 - Nothing stops the tone for blinks, muscle activity or drowsiness. A blink or a
   clench can raise or lower any of the three bands.
 

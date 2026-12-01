@@ -194,10 +194,12 @@ def test_the_rule_is_one_up_and_two_downs_and_nothing_else():
     assert set(ir["output"]) == {"audio_gain"}, "tone only, no chime"
 
 
-def test_the_debounce_is_short():
+def test_start_requirement_and_forgiveness_are_what_the_header_states():
     ev = _named(_json()["reward"]["event"])
-    assert _ms(ev["duration"]) == 100.0
-    assert _ms(ev["tolerance"]) == 80.0
+    assert _ms(ev["duration"]) == 304.0
+    assert _ms(ev["tolerance"]) == 300.0
+    text = PATH.read_text()
+    assert "304 ms" in text and "300 ms" in text
 
 
 def test_session_is_two_minutes_muted_one_twenty_minute_block_and_a_cooldown():
@@ -249,27 +251,51 @@ def test_tone_is_off_when_the_low_beta_is_lowered_alone(backend):
     assert _tone_on(_signal(30.0, [(14.0, 0.5), (10.0, 2.0)]), backend=backend) == 0.0
 
 
-def test_the_tone_starts_a_debounce_after_the_rule_comes_true_and_stops_within_the_grace():
-    # Quiet, then everything right, then alpha raised. Read the rule straight off the
-    # engine's own streams and compare it with when the tone sounds: it may lag the
-    # rule by the 100 ms de-bounce on the way in and the 80 ms grace on the way out,
-    # and by no more. (A 60 ms blip cannot be used: the envelope's memory stretches
-    # it past half a second before the de-bounce ever sees it.)
-    block = np.concatenate([
-        _signal(10.0, [(14.0, 0.5), (10.0, 2.0)], seed=1),
-        _signal(10.0, ON, seed=2),
-        _signal(10.0, ON + [(10.0, 14.0)], seed=3),
-    ])
+def _dips(rule, tone, first=3 * FS):
+    """(length in samples, tone sounded through all of it) for each stretch the rule is false."""
+    out, i = [], first
+    while i < len(rule):
+        if rule[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(rule) and not rule[j]:
+            j += 1
+        out.append((j - i, bool(tone[i:j].all())))
+        i = j
+    return out
+
+
+def test_the_tone_starts_after_the_start_requirement():
+    block = np.concatenate([_signal(10.0, [(14.0, 0.5), (10.0, 2.0)], seed=1),
+                            _signal(10.0, ON, seed=2)])
     s, start = _run(block)
     rule = ((s["up_envelope"] > s["up_t"]) & (s["alpha_envelope"] < s["alpha_t"])
             & (s["high_beta_envelope"] < s["hbeta_t"]))[start:]
     tone = (s["output/audio_gain"] > 0)[start:]
     came_true = 10 * FS + int(np.argmax(rule[10 * FS:]))
     first_sound = came_true + int(np.argmax(tone[came_true:]))
-    assert 24 <= first_sound - came_true <= 26, "100 ms de-bounce on the way in"
-    last_true = int(np.flatnonzero(rule[: 25 * FS])[-1])
-    last_sound = last_true + int(np.argmin(tone[last_true:]))
-    assert 19 <= last_sound - last_true <= 22, "80 ms grace on the way out"
+    assert 75 <= first_sound - came_true <= 77, "304 ms before the tone starts"
+
+
+def test_a_dip_shorter_than_the_forgiveness_does_not_stop_the_tone_and_a_longer_one_does():
+    # Bursts of alpha, 40-300 ms long, each opens a stretch where the rule is false (the
+    # envelope's memory makes it longer than the burst). Read the stretch straight off the
+    # engine's own streams and ask whether the tone sounded through it: 300 ms is 75 samples.
+    block = _signal(80.0, ON, seed=2)
+    for k, d in enumerate((0.04, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30)):
+        a, m = int((5 + 8 * k) * FS), int(d * FS)
+        block[a: a + m] += 14.0 * np.sin(2 * np.pi * 10.0 * np.arange(m) / FS)
+    s, start = _run(block)
+    rule = ((s["up_envelope"] > s["up_t"]) & (s["alpha_envelope"] < s["alpha_t"])
+            & (s["high_beta_envelope"] < s["hbeta_t"]))[start:]
+    tone = (s["output/audio_gain"] > 0)[start:]
+    dips = _dips(rule, tone)
+    short = [through for n, through in dips if n <= 75]
+    long_ = [through for n, through in dips if n >= 77]
+    assert len(short) >= 2 and len(long_) >= 2, dips  # the signal must exercise both sides
+    assert all(short), dips
+    assert not any(long_), dips
 
 
 # --------------------------------------------------------------------------

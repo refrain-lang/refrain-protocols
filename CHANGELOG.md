@@ -7,7 +7,7 @@
   default Fz: the tone plays only while 13-15 Hz is above its threshold and
   8-12 Hz and 20-30 Hz are below theirs. Three weighted `band_envelope`s
   (needs refrain 0.27), thresholds held from the muted warm-up by default,
-  a 100 ms de-bounce with an 80 ms dip tolerance, one 20 minute block. No eye,
+  a 304 ms start requirement with 300 ms dip forgiveness, one 20 minute block. No eye,
   drowsiness or muscle guard. Listed in `KNOWN_GAPS` of the editor round-trip
   test (the editor cannot render `kind: "weighted"` yet).
 

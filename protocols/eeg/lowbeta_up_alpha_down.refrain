@@ -15,14 +15,19 @@
 //
 // THE TONE. The tone is on while the rule is true and its loudness follows how
 // far 13-15 Hz sits above its threshold (the same sigmoid as the SMR files).
-// There is no requirement to hold the condition before the tone starts: a
-// earlier gated protocol with a 250 ms hold rewarded 7-10% of the time.
-// The only timing is a short de-bounce, because three narrow-band readings
-// crossing three thresholds chatter (see CHATTER below):
-//     - the rule must be true for 100 ms before the tone starts, and
-//     - a dip of up to 80 ms does not stop a tone that is already sounding.
-//   Both are literals, not controls. So the tone starts 100 ms after the rule
-//   comes true and stops 80 ms after it goes false; a longer dip stops it.
+// Three narrow-band readings crossing three thresholds chatter, so the rule
+// is smoothed in time (see CHATTER below), and that is the only timing in it:
+//     - the rule must be true for 304 ms before the tone starts, and
+//     - once sounding, the tone survives any stretch of up to 300 ms in
+//       which the rule is false; a longer stretch stops it.
+//   Both are literals, not controls. A dwell cannot forgive a dip as long as
+//   its own start requirement, so the start requirement is the forgiveness
+//   plus 4 ms; the two cannot be set apart. The tone therefore starts about
+//   0.3 s after the rule comes true, and keeps sounding up to 0.3 s after it
+//   goes false. It is no longer a strict "only while": about half the time the
+//   tone sounds, the unsmoothed rule is in fact false (see MEASURED below).
+//   An earlier gated protocol that needed 250 ms of unbroken truth rewarded
+//   only 7-10% of the time; this one forgives dips, and measures 41-64%.
 //
 // THRESHOLDS. `threshold_style` is "baseline" by default: each of the three
 // thresholds is read off the last minute of the 2-minute muted warm-up and
@@ -33,12 +38,13 @@
 //
 // DIFFICULTY. One setting per band: how often that band should be on the
 // rewarded side of its threshold.
-//     13-15 Hz reward rate    80   above its threshold 80% of the time
-//     8-12 Hz held-down rate  80   below its threshold 80% of the time
-//     20-30 Hz held-down rate 85   below its threshold 85% of the time
-//   (`up_reward_pct` is stored as the percentile, 20; the recorder shows it
-//   inverted, as 80. The other two are stored and shown as is.) The three
-//   rates multiply, roughly, into the share of time the tone sounds.
+//     13-15 Hz reward rate    72   above its threshold 72% of the time
+//     8-12 Hz held-down rate  75   below its threshold 75% of the time
+//     20-30 Hz held-down rate 80   below its threshold 80% of the time
+//   (`up_reward_pct` is stored as the percentile, 28; the recorder shows it
+//   inverted, as 72. The other two are stored and shown as is.) The three
+//   rates multiply, roughly, into the share of time the rule is true; the
+//   forgiveness above lifts the share of time the tone sounds.
 //
 // SESSION. 2 min muted warm-up, one 20 min training block, 30 s muted
 // cooldown. Fixed durations. 250 Hz or higher, AC-coupled.
@@ -80,14 +86,35 @@
 //   cleaner close to it (12 Hz at -19 dB) and is 200 ms slower.
 //
 // CHATTER. Three narrow bands crossing three thresholds produce a tone that
-// switches often. Without any de-bounce the tone switched off 200-320 times a
-// minute on the recordings below, and the zero-phase reference envelopes
-// (no filter delay, no filter noise) switch 120-145 times a minute at the same
+// switches often. With no timing at all the tone switched off 200-320 times a
+// minute on the recordings below, and the zero-phase reference envelopes (no
+// filter delay, no filter noise) switch 120-145 times a minute at the same
 // thresholds: a 2 Hz band's amplitude fluctuates at about its own bandwidth,
-// so this is the signal, not the filter. The de-bounce brings it to 59-76 a
-// minute with the tone still sounding for 39-58% of the block. That is still
-// a tone that stutters about once a second. Longer de-bounces were not taken,
-// because the rule is meant to be a plain gate.
+// so this is the signal, not the filter. What was tried, on the same 7
+// recordings (tone interruptions per minute, worst recording; share of tone
+// time the unsmoothed rule is true):
+//
+//     start / forgiveness        worst interruptions   tone on    rule true while
+//                                  per minute                       tone on (lowest)
+//     none                             318               41-59%        100%
+//     100 ms / 80 ms                    76               39-58%         71%
+//     154 ms / 150 ms                   45               45-69%         62%
+//     254 ms / 250 ms                   27               52-78%         57%
+//     304 ms / 300 ms                   22               55-81%         55%
+//     404 ms / 400 ms                   13               63-86%         52%
+//     100 / 80 ms + 200 ms smoothing    51               34-59%         82%
+//     304 / 300 ms + 200 ms smoothing   23               38-67%         63%
+//   (all rows at the earlier difficulty 80 / 80 / 85.) Chosen: 304 ms / 300 ms
+//   at the difficulty below, 23 worst, 41-64% on, 47% lowest honest share.
+//
+//   "Rule true while tone on" is the honesty of the tone: the rest of the time
+//   it is sounding through a forgiven dip. Smoothing each envelope (a `smooth`
+//   stage after `band_envelope`) keeps the tone more honest but adds about its
+//   time constant to every delay above, and still needed the 300 ms forgiveness
+//   to get near 20 a minute, so it was not taken. 300 ms is the shortest
+//   forgiveness that gets close to 20 a minute on every recording; the price
+//   is the honesty share above. Expect a tone that holds for about a second
+//   at a time (median stretch 1.1 s) and drops out about 22 times a minute.
 //
 // MEASURED REWARD TIME, default controls, thresholds from the warm-up, on 7
 // single-channel recordings (250 Hz) made on 2026-11-30, replayed through the
@@ -98,11 +125,14 @@
 // not ship here).
 //
 //                      tone on, share of block      tone interruptions per minute
-//     baseline style        39% to 58%  (median 57%)      59 to 76   (median 71)
-//     adaptive style        48% to 54%  (median 53%)      63 to 75   (median 73)
+//     baseline style        41% to 64%  (median 59%)      16 to 23   (median 22)
+//     adaptive style        49% to 58%  (median 56%)      19 to 24   (median 22)
 //
-//   The lowest figure (39%) is the one recording made at Fz; the rest were
-//   made at Cz. The blocks on these recordings run from 5 to 20 minutes.
+//   The rule itself (unsmoothed) is true 33-47% of the block under baseline.
+//   Share of tone time during which the rule is true: 47-53% (baseline). The
+//   median unbroken tone stretch is about 1.1 s. The lowest on-time (41%) is
+//   the one recording made at Fz; the rest were made at Cz. The blocks on
+//   these recordings run from 5 to 20 minutes.
 //
 // WHAT WAS NOT MEASURED. Nothing here says how the tone sounds or feels, how the
 // output path adds to the envelope delays above, or how this behaves in a
@@ -201,8 +231,8 @@ protocol "lowbeta_up_alpha_down" {
         below("alpha_envelope",     "alpha_t"),
         below("high_beta_envelope", "hbeta_t"),
       ]),
-      duration: 100 ms,
-      tolerance: 80 ms
+      duration: 304 ms,
+      tolerance: 300 ms
     )
     continuous = sigmoid("up_envelope" / "up_t", midpoint: 1.0, steepness: 3)
   }
@@ -219,19 +249,19 @@ protocol "lowbeta_up_alpha_down" {
     }
 
     up_reward_pct = percent {
-      default      = 20
+      default      = 28
       range        = (15, 85)
       label        = "13-15 Hz reward rate"
       live_tunable = true
     }
     alpha_inhibit_rate = percent {
-      default      = 80
+      default      = 75
       range        = (15, 95)
       label        = "8-12 Hz held-down rate"
       live_tunable = true
     }
     hbeta_inhibit_rate = percent {
-      default      = 85
+      default      = 80
       range        = (15, 95)
       label        = "20-30 Hz held-down rate"
       live_tunable = true
