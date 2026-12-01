@@ -1,13 +1,42 @@
 // SMR TRAINING - CONTINUOUS FEEDBACK (12-16 Hz, one declared-latency envelope)
 //
 // Up-trains the sensorimotor rhythm with a tone that tracks amplitude the
-// whole time and NO duration criterion. This is `smr_spindle` minus the
-// spindle rule: same band, same envelope, same four guards, same thresholds,
-// same session shape - the reward just does not wait to see whether a burst
-// lasts.
+//   whole time and NO duration criterion. This is `smr_spindle` minus the
+//   spindle rule: same band, same envelope, same thresholds, same session shape
+// - the reward just does not wait to see whether a burst lasts. Since 1.2.0
+//   two things differ from `smr_spindle` beyond that: theta MUTES on large
+//   excursions instead of pausing credit, and there is an eye-movement guard
+//   (see FIVE GUARDS and EYE-MOVEMENT GUARD below).
+//
+// NEEDS REFRAIN 0.28 OR LATER: the session uses `repeat { }` blocks and a phase
+//   duration bound to a control, which earlier resolvers reject (0.27 fails
+//   with "session.phases entries must be phase { ... } blocks").
+//
+// REAL-RECORDING FIGURES ARE NOT REPRODUCIBLE FROM THIS REPOSITORY: recordings
+//   are never committed, and no test pins them (the tests pin only synthetic
+//   behaviour). Recordings are numbered as in the seven-recording table
+//   throughout; "the same 2 recordings" are its recordings 1 (17.5 min) and 5
+//   (6.3 min). Where each comes from: the replay-corpus table below - 13
+//   recordings, measured at 1.1.0; the theta-flag figures under FIVE GUARDS -
+//   one live session, 2026-11-30; the GUARD DEBOUNCE tables - 2 BrainBit Flex
+//   Cz recordings, 2026-11-30; every table and figure under GUARD LIMITS
+//   (muscle, all current defaults, burst onset) - the same 2 recordings with
+//   injected noise, 2026-11-30; the 50-100 Hz latch - one live session,
+//   2026-11-30; the eye guard's frontal-site figures - one live session,
+//   2026-11-30; the DROWSINESS GUARD table - one drowsy session and the same 2
+//   recordings, 2026-11-30. The seven-recording tables (default settings,
+//   1.2.0) - 7 BrainBit Flex Cz recordings, 2026-11-30. Given recorder session
+//   folders, `python tools/guard_replay.py <sessions dir> <this file>`
+//   regenerates the tone, interruption and guard on-time columns;
+//   `--muscle-bursts` and `--muscle-sustained` regenerate the injected-noise
+//   muscle figures.
 //
 // WHAT IT MEASURES, on the real evaluator over the file-I/O replay corpus
-// (n=13 recordings, 4 min each, Rust backend, default controls):
+//   (n=13 recordings, 4 min each, Rust backend, default controls). MEASURED AT
+//   1.1.0, NOT RE-MEASURED: 1.2.0 turns the theta guard into a mute and adds
+//   the eye-movement guard, both of which change silent, audible and reward
+//   time. The 1.2.0 figures are the seven-recording table further down.
+// Every figure in this paragraph describes 1.1.0:
 //
 //       reward_dwell   reward time   reward onsets/min   tone audible
 //          4 ms           59.8%            93.1             37.0%
@@ -25,6 +54,30 @@
 //   Published SMR practice runs 50-80% reward. This protocol is the first in
 //   this corpus to sit inside that band.
 //
+// AT 1.2.0 (the replay corpus above was not available to re-measure like for
+//   like): MEASURED ON 7 RECORDINGS ON 2026-11-30 (BrainBit Flex, Cz; 6-36 min
+//   each), at default settings, block time - NOT REPRODUCIBLE FROM THIS
+//   REPOSITORY (recordings are never committed). Produced with `python
+//   tools/guard_replay.py <sessions dir> protocols/eeg/smr_consolidated.refrain
+//   --trim 2=880 --trim 5=375` (host high-pass and 60 Hz notch first; Rust; 20
+//   ms chunks; recordings by position):
+//
+//     rec  min  tone interr. longest reward  guard on: muscle / high-beta /
+//               on   /min    cut     held    theta / 8-12 Hz / eye
+//      1  17.5  93%   8.5   3.6 s   60%   2.6 / 0.6 /  0.5 / 15.2 /  6.4%
+//      2  14.7  78%  17.7   9.3 s   58%   7.7 / 4.6 / 12.2 / 16.4 / 22.2%
+//      3   7.2  98%   5.0   1.1 s   60%   0.4 / 0.2 /  0.1 / 13.7 /  0.9%
+//      5   6.2  93%  11.3   1.7 s   58%   0.0 / 0.5 /  2.6 / 14.4 / 16.9%
+//      6   7.0  67%  23.2  10.7 s   61%  16.1 / 6.9 /  1.7 / 16.3 /  5.2%
+//      7  36.3  93%  11.4   5.4 s   59%   0.8 / 0.6 /  1.5 / 14.8 /  9.7%
+//      9  11.1  91%  16.2   2.0 s   60%   1.0 / 1.1 /  0.9 / 15.1 /  3.5%
+//
+//   Reward held 58-61% on every recording. The guard defaults were chosen on
+//   recordings 1 and 5; on recordings 2 and 6 the held guards fire much more
+//   (muscle 8-16%, high-beta 5-7%, theta 12% on one) and the tone is on 67-78%
+//   of block time with cuts up to 9-11 s - the latch risk under GUARD LIMITS,
+//   seen on real data. The drowsiness guard is off (0%).
+//
 // THE DE-BOUNCE IS NOT A CRITERION. `reward_dwell` exists so the gate does
 //   not chatter while the envelope sits on the threshold. It gates no sound
 //   (see `output`), so it affects only reward-time accounting and the
@@ -34,22 +87,43 @@
 //   length (562 ms measured), so it rejects about half of all bursts by
 //   construction.
 //
-// FOUR GUARDS, TWO BEHAVIOURS, inherited unchanged. Muscle (50-100 Hz) and
-//   high-beta (16-30 Hz) MUTE the tone with a 200 ms release: they are
-//   artifact, so they silence everything. Theta (4-7 Hz) and the 8-12 Hz
-//   shoulder are `kind = "artifact"` inhibits with `action = flag()`: they
-//   pause the reward clock WITHOUT taking the tone away, because they are
-//   state rather than contamination. The full argument for that split, and
-//   for why neither is a term inside the reward conjunction, is in
-//   `smr_spindle.refrain`'s header and in the design doc - not repeated here.
-//   Silent time is 34.3% of the session at every threshold and de-bounce
-//   setting measured: that is the two mutes, and this protocol does not
-//   change it.
+// FIVE GUARDS, THREE BEHAVIOURS (since 1.2.0).
+//   - Muscle (65-100 Hz), high-beta (16-30 Hz) and, since 1.2.0, THETA
+//     (4-7 Hz) MUTE the tone with a 200 ms release. Muscle and high-beta are
+//     artifact, so they silence everything. Theta is set loose, the way a
+//     theta inhibit is used when theta is not the target: by default its
+//     limit is 3x the warm-up median, held (see GUARD LIMITS); in
+//     "adaptive" guard style it is the 95th percentile of the trainee's own
+//     last 2 minutes, which is crossed at its own rate whatever the signal
+//     and RE-CENTRES, so truly sustained high theta un-mutes after a few
+//     seconds (about 6 s on one synthetic signal, 2026-11-30; not pinned).
+//     All three mutes are DEBOUNCED (see GUARD DEBOUNCE): a crossing must
+//     last `guard_debounce` before it cuts the tone. A blink is a long enough
+//     excursion: its 4-7 Hz content trips the theta mute (see EYE-MOVEMENT
+//     GUARD).
+//     Why the change: until 1.1.0 theta was a `flag()` that paused credit,
+//     and measured in a live session it did nothing - tone audible 80% with it
+//     on against 84% off, reward held 64% against 58% - because this
+//     protocol has no duration criterion for a pause to act on. (In
+//     `smr_spindle`, which has a 500 ms criterion, the pause is meaningful and
+//     stays.)
+//   - The 8-12 Hz shoulder is still a `kind = "artifact"` inhibit with
+//     `action = flag()`: it pauses credit WITHOUT taking the tone away.
+//   - The eye-movement guard (below) is also an artifact `flag()`.
+//   Why theta and the shoulder are not terms inside the reward conjunction is
+//   in `smr_spindle.refrain`'s header and the design doc. Silent time was
+//   34.3% of the session at every threshold and de-bounce setting measured
+//   AT 1.1.0, NOT RE-MEASURED (it was the two mutes then; the theta mute adds
+//   to it).
 //
 // ONE SOUND. `audio_chime` is unbound - see the note in `output`. A chime on
 //   `reward.event` would fire 93 times a minute at the default.
 //
 // WHAT HAS NOT BEEN ESTABLISHED
+//   - THE MUSCLE GUARD IS UNTESTED ON REAL TENSION. Every muscle figure in
+//     this header comes from band-limited noise injected into two recordings
+//     from one headset; no recording of real sustained facial or jaw tension
+//     has been tested, and the 1.5 margin is provisional.
 //   - NEVER TRIALLED. No one has trained on this. The corpus is a file-FORMAT
 //     conformance set, not a physiological sample: 6 of 14 recordings exceed
 //     500 uV at p99, two pinned at 16384 (2^14, an ADC ceiling), one is flat.
@@ -75,6 +149,330 @@
 //     does raise reward. Do not "fix" this. Measured on `smr_spindle`:
 //     raising the displayed rate past its default lowers spindle catch.
 //
+// GUARD LIMITS (Advanced). Every guard that cuts the tone - high-beta, theta
+//   and the muscle guard - compares a level with a limit, in one of two styles:
+//   - held ("baseline"): the MEDIAN of the guard's envelope over the last 60 s
+//     of the warm-up, seeded once and then HELD (`hbeta_guard_uv`,
+//     `theta_guard_uv`, `emg_guard_uv`; live-tunable), times a per-guard margin
+//     (`hbeta_guard_margin` 2.0, `theta_guard_margin` 3.0, `emg_guard_margin`
+//     1.5; live). The engine takes no expression as a limit, so the margin
+//     divides the envelope instead (`<guard>_guard_level`).
+//   - rolling ("adaptive"): the guard's own 2-minute rolling percentile on its
+//     rate control (tested sample for sample against that form).
+//   `guard_style` (default "baseline") sets the style of high-beta and theta;
+//   the muscle guard has its own `emg_guard_style` (default "baseline" at a 1.5
+//   margin). Both styles keep the GUARD DEBOUNCE below.
+//   Why held by default: a rolling percentile always has its top few percent to
+//   cut, whatever the trainee does, and it re-centres - sustained high activity
+//   un-mutes within seconds. Held facial or jaw tension (a squint, a clench)
+//   raises high-beta and muscle activity and can lift the trained band with it;
+//   under a rolling percentile the guards go quiet after a few seconds. A held
+//   limit keeps cutting the tone for as long as the activity stays past it
+//   (tested per guard: 30 s and more; rolling lets the tone back). With margins
+//   of 2.0 and 3.0, a 1.5-2x rise in high-beta and theta is NOT cut; only a
+//   rise past the margin is (tested at 2.5x and 3.5x). Real-data detection for
+//   high-beta and theta is UNMEASURED: margins chosen by on-time on the clean
+//   recordings (target 1-3%; theta at 2.5 was 3.8% on one).
+//   MUSCLE GUARD: a 65-100 Hz `band_envelope` (50 ms; the band's floor is 29
+//   ms) smoothed 200 ms (`emg_smooth`), in place of `bandpower(..., window: 100
+//   ms)`. The band starts at 65 Hz so it excludes the mains frequency (50 or 60
+//   Hz): the host's notch is about 2 Hz wide, and mains pickup that wobbles in
+//   amplitude leaves sidebands it does not remove. Measured live with a 50-100
+//   Hz band and a held limit: the warm-up median was 5.33 uV, and over block 1
+//   the guard's level rose 5.9 -> 6.7 -> 7.3 uV while the 65-100 Hz level
+//   stayed flat (1.94 uV in the warm-up, 1.78 / 1.62 uV in the block) - about
+//   two thirds of the 50-100 Hz reading was mains residue, drifting up by a
+//   third. The guard latched: on 34-85% of each minute, tone audible 36 / 58 /
+//   43 / 9 / 11% over the block's five minutes. (A 100 Hz component - the
+//   second harmonic of 50 Hz mains - sits at the band's top edge.)
+//   TWO EARLIER DESIGNS MADE THE MUSCLE GUARD SILENT, AND WHY: (1) seeding at
+//   the warm-up's 99.5th percentile measured the warm-up's worst moment - one
+//   electrode jump set every limit far above anything that followed (0 of 45
+//   muscle bursts cut the tone, replayed); the median is not moved by a 0.5 s,
+//   500 uV step (tested within 10%). (2) the envelope alone is not averaged -
+//   on muscle-like noise it swings every ~20 ms and almost never stays over a
+//   limit for the 100 ms debounce; hence the 200 ms smoothing.
+//   MEASURED on two BrainBit Flex Cz recordings (host 0.5 Hz high-pass and 60
+//   Hz notch first, Rust, 20 ms chunks, block time). Bursts: 0.5 s of 8 uV rms
+//   70-90 Hz noise every 10 s from 150 s to the end, caught = the tone at 0
+//   within 0.7 s of onset. Sustained: 60 s of the same noise from 200 s, sized
+//   so the smoothed 65-100 Hz level reaches 1.5x the recording's block-time
+//   median (noise added in quadrature), tone silent per 10 s. Measured through
+//   `smr_consolidated` (the silent column is that file's) with a one-off
+//   script, 2026-11-30; `python tools/guard_replay.py <sessions dir>
+//   protocols/eeg/smr_consolidated.refrain --muscle-bursts --muscle-sustained
+//   1.5` regenerates the held-1.5 rows (recording 1 exactly, recording 5 within
+//   3 points), and `--set emg_guard_margin=1.3` (or 1.1, or `--set
+//   emg_guard_style=adaptive`) the others:
+//
+//     muscle         clean on  silent  bursts  sustained, silent per 10 s
+//     held 1.5 rec 5   0.0%     7.5%   23/23   25 60 39 29 45 36
+//              rec 1   2.6%     6.6%   66/66   33 29  8 10 35  6
+//     held 1.3 rec 5   0.4%     8.2%   23/23   74 89 87 87 92 91
+//              rec 1   3.9%     7.9%   66/66   75 76 67 44 86 72
+//     held 1.1 rec 5   1.1%     8.9%   23/23   96 100 100 100 100 100
+//              rec 1   6.0%    10.0%   66/66   97 100 97 100 98 100
+//     rolling  rec 5   1.1%     8.7%   23/23   87 69 29 12 18  7
+//              rec 1   4.5%     8.9%   64/66   88 39  7  6 31  5
+//
+//   On a steady contact (synthetic: the warm-up equal to the blocks) the tone
+//   is silent 0.0% of the time with the held 1.5 default, 5.5% rolling, and
+//   30.4% held at 1.1 (tested in bands).
+//   Why held 1.5: the lowest of the margins measured (1.1, 1.2, 1.3, 1.5, 1.7,
+//   2.0) with bursts caught on both recordings, clean on-time at most about 3%,
+//   a steady contact under 5% silent, and at least 30% headroom between the
+//   warm-up level and the trip point (1.5 gives 50%). 1.3 has the headroom but
+//   3.9% clean on-time on one recording; 1.1 cuts a third of a steady session.
+//   SUSTAINED MUSCLE ACTIVITY, honestly: the sustained injection in the table
+//   above lifts the relaxed level to exactly 1.5x - the trip point itself - so
+//   it is cut only part of the time by construction, not because the guard
+//   misses it. Measured at sizes clearly above the limit (60 s of injected
+//   70-90 Hz noise; "x relaxed" is x the recording's block-time median of the
+//   smoothed 65-100 Hz reading; tone silent over the 60 s, rec 5 / rec 1;
+//   2026-11-30; regenerated exactly by `--muscle-sustained 1.5
+//   --muscle-sustained 1.75 --muscle-sustained 2.0` on `smr_consolidated`):
+//
+//     level reached (x relaxed)    1.5 (the limit)   1.75       2.0
+//     tone silent                  38% / 20%         90% / 75%  99% / 97%
+//
+//   So a sustained lift to twice the relaxed level is reliably cut (also tested
+//   on a synthetic signal: at least 99% held over 30 s), 1.75x mostly. NOT
+//   CAUGHT: muscle activity that lifts the 65-100 Hz level by less than about
+//   three quarters; anything on a contact whose floor is high. Every muscle
+//   figure here comes from injected band-limited noise; no recording of real
+//   sustained tension has been tested.
+//   Controls that do nothing at the defaults: `hbeta_inhibit_rate`,
+//   `theta_inhibit_rate` and `artifact_strictness` set only the adaptive
+//   style's rolling percentile; in the default held style they are inert (their
+//   labels say so).
+//   Effective onset for a burst: about 200 ms from its start to the tone
+//   cutting (median on both recordings; range 30-360 ms) - envelope, 200 ms
+//   smoothing and 100 ms debounce together.
+//   ALL CURRENT DEFAULTS, real recordings (on-time muscle / high-beta / theta;
+//   eye; cuts/min; longest cut; audible):
+//
+//     muscle  rec 5 (6.3 min)                   rec 1 (17.5 min)
+//     held    0.0/0.5/2.6% 16.9% 11.3 1.7s 93%  2.6/0.6/0.5% 6.5%  8.5 3.6s 93%
+//     rolling 1.1/0.5/2.6% 16.9% 11.8 1.7s 91%  4.5/0.6/0.5% 6.5%  9.9 3.7s 91%
+//
+//   A NOISY WARM-UP LOOSENS EVERY LIMIT: one recording's warm-up contained
+//   electrode settling and sat 42% above its block level in 50-100 Hz. The
+//   warm-up must be relaxed and still: jaw loose, face still, settled contact.
+//   THE RISK: A GUARD THAT LATCHES. A held limit is set once, from the warm-up,
+//   and never moves; nothing in the protocol re-seeds it, times it out or falls
+//   back. If a guard band's background steps up after the warm-up and stays up
+//   (a shifted electrode, a cable near a power supply, posture, or a trainee
+//   who is relaxed in the silent warm-up and works harder in the blocks), that
+//   guard keeps cutting the tone for the rest of the session, with the artifact
+//   indicator on, and there is no automatic recovery. How much, for the muscle
+//   guard at its default 1.5 margin (synthetic: a 2 uV rms 65-100 Hz background
+//   stepped up after the warm-up, `theta_down`, Rust, tone silent over the next
+//   5 minutes; measured in the branch's final review on 2026-11-30, not pinned
+//   by a test):
+//
+//     background rise after warm-up   1.2x   1.4x   1.5x   1.6x   2.0x
+//     tone silent                      4%    33%    55%    74%    98%
+//
+//   So a full lockout needs about a 2x rise, but a 1.4x rise already costs a
+//   third of the tone. Shifts of this size between warm-up and blocks are real:
+//   on recordings 2 and 6 of the seven-recording table the guard bands read
+//   higher in the blocks than in the warm-up (muscle on 8-16% of block time,
+//   cuts up to 11 s), and a 50-100 Hz reading latched live on mains residue at
+//   34-85% a minute. 50 Hz mains regions are unmeasured (every real figure here
+//   used a 60 Hz notch; 50 Hz's 100 Hz harmonic sits at the muscle band's top
+//   edge).
+//
+//   WHAT THE OPERATOR DOES. If the tone keeps cutting out with the artifact
+//   indicator on: first check the jaw (unclenched, teeth apart), the forehead
+//   and brow (relaxed), and the electrode contact (seated, cable still). If the
+//   tone is still silent more than about a third of the time a minute later,
+//   either restart the session so the warm-up is taken again with the trainee
+//   settled, or set that guard's style to "adaptive" (`emg_guard_style` for
+//   muscle, `guard_style` for the others) for the rest of the session; raising
+//   its margin (to 2.0 for muscle) also releases it (tested: raising a limit or
+//   a margin at run time brings the tone back). The default is not changed: an
+//   adaptive muscle guard re-centres within seconds and forgives sustained
+//   tension. `artifact_guard = "off"` pins the muscle limit where it cannot
+//   trip, in either style (tested).
+//
+// DROWSINESS GUARD (`drowsy_guard`, default OFF; `drowsy_window` 30 s,
+//   `drowsy_margin` 1.4, `drowsy_guard_uv`; Advanced). What it is for, in
+//   general terms: a sustained rise in slow (4-7 Hz) activity over the warm-up
+//   level. At the top of the head the 12-16 Hz band can rise with it, so
+//   without a check the tone can reward drifting that way. Blinks lift theta
+//   for half a second; a sustained rise lifts it for tens of seconds - so the
+//   guard watches the SLOW trend: `theta_envelope` through a 30 s exponential
+//   average (`theta_slow`), against the warm-up median of that average x 1.4,
+//   held (it does not follow `guard_style`: a rolling limit would forgive
+//   exactly the sustained rise it is for). It cuts the tone with the same
+//   debounced mute as the theta guard. The theta guard (3x the warm-up median,
+//   set to ignore blink-sized spikes) does not see a rise of this size: live, a
+//   40% rise left it on 0-3% of the time.
+//   MEASURED on one drowsy block from one person (host high-pass and notch
+//   first, Rust), guard on-time across the block's thirds, and on two ordinary
+//   recordings (rec 5 / rec 1):
+//
+//     window margin  drowsy thirds  rec 5   rec 1   blink train (peak / limit)
+//     20 s   1.3     0 / 0 / 44%    15.2%   2.6%    0.95
+//     30 s   1.3     0 / 0 / 53%     8.5%   1.0%    0.97
+//     20 s   1.4     0 / 0 / 29%     2.8%   0.9%    0.88
+//     30 s   1.4     0 / 0 / 34%     1.7%   0.0%    0.90  <- default
+//     30 s   1.5     0 / 0 /  6%     0.0%   0.0%    0.84
+//
+//     (one cut on rec 5 at the default; the second block of the drowsy
+//     session: 0% at every setting; the blink train is one 100 uV / 0.3 s
+//     blink every 3 s for a minute, synthetic, and never trips it.)
+//
+//   What it catches and misses: the live rise was about +40% over the warm-up
+//   (theta 5.0 -> 7.2 uV), which sits right at a 1.4 margin - it is on in only
+//   a third of that stretch. A larger, longer rise is caught within about one
+//   window and held cut (tested: +60% for 5 min stays cut). A rise below the
+//   margin is not caught; neither is one in a session whose warm-up was already
+//   drowsy - that sets the limit too high and the guard is blind.
+//   KNOWN LIMITATION: a large warm-up transient (an electrode jump) early in
+//   the seed window is carried by the 30 s average across most of the window
+//   and LOOSENS the limit - by about 27% measured for a 0.5 s, 500 uV step
+//   (tested; a late one does not move it). The guard then fires less; it never
+//   silences a good session. A cap on the envelope before averaging would fix
+//   it, but the Rust core does not evaluate a comparison inside a formula
+//   ("unsupported binop"), so it is not expressible on both backends today.
+//   Cost when on: a trainee whose slow activity stays raised hears no tone,
+//   with the artifact indicator on, until the slow level falls back or someone
+//   raises `drowsy_margin` live (tested). OFF BY DEFAULT because the evidence
+//   is one block from one person.
+//
+// GUARD DEBOUNCE (every mute: muscle, high-beta, theta, drowsiness; control
+//   `guard_debounce`,
+//   default 100 ms, range 4-300 ms, resolve-time only). A percentile
+//   guard sits at its own threshold by construction, so on real signal it
+//   flickers: measured through `smr_consolidated` on two BrainBit Flex Cz
+//   recordings (host high-pass and 60 Hz notch applied first, Rust, 20 ms
+//   resolution), the tone was cut dozens of times a minute, mostly for
+//   under half a second -
+//   heard as a "scratchy" tone. Each debounced guard's condition must now hold
+//   for `guard_debounce` before its mute cuts the tone, and the cut then
+//   stays unbroken for as long as the condition holds (tested). Tone cuts a
+//   minute / silent time (MEASURED WITH ROLLING-PERCENTILE LIMITS, before held
+//   limits and before the muscle guard was debounced - see GUARD LIMITS for
+//   the current default):
+//
+//       variant                                       rec 5        rec 1
+//       theta as flag (1.1.0 behaviour)              43 / 23%     55 / 30%
+//         same, EMG guard off                        35 / 17%     44 / 22%
+//         same, high-beta debounce 100 ms            15 /  8%     26 / 13%
+//         same, high-beta debounce 200 ms            12 /  6%     24 / 12%
+//       theta mute (1.2.0), no debounce              48 / 30%     61 / 37%
+//         debounce 100 ms, high-beta + theta         23 / 14%     34 / 18%
+//         debounce 200 ms, high-beta + theta         18 / 10%     27 / 14%
+//         debounce 200 ms, EMG guard off              8 /  4%      5 /  3%
+//
+//   The high-beta mute was the main source, and the old `bandpower` muscle
+//   guard the next. The muscle guard is now an envelope and debounced too
+//   (see GUARD LIMITS). An onset-delay (attack) argument on `mute` in the
+//   engine would still be the cleaner way to debounce every mute.
+//   WHAT IT DOES TO THE HIGH-BETA GUARD - plainly: at the 100 ms default it
+//   almost never fires on ordinary signal. Only a high-beta excursion that
+//   stays over threshold for longer than the debounce cuts the tone, and on
+//   real signal nearly every crossing is shorter than that. Measured through
+//   the committed files on the same two recordings (Rust, 20 ms, host
+//   high-pass and notch first; ROLLING-PERCENTILE LIMITS, as above):
+//
+//       file / figure                         at 100 ms         un-debounced
+//       `inhibit/hbeta` on-time               under 0.5%        4-5%
+//       `inhibit/theta` on-time (smr_cons.)   2-3%              5-6%
+//       tone audible, smr_consolidated        85-86%            73-77% (1.1.0)
+//       tone cuts/min, smr_consolidated       23-27             43-50 (1.1.0)
+//       tone audible, theta_down              90-92%
+//       tone cuts/min, theta_down             15-19
+//       EMG guard on-time                     2% throughout
+//
+//   So most of the reduction in cuts is the high-beta guard being taken out
+//   of play for brief crossings. To judge the setting, on-time against the
+//   debounce on a synthetic chatter signal (pink-ish noise + 14 Hz; the
+//   un-debounced guard fires 5% by construction; Rust and Python identical;
+//   a one-off synthetic measurement, 2026-11-30, not pinned by a test):
+//
+//       guard_debounce     4 ms    25 ms   50 ms   100 ms   200 ms
+//       high-beta on       5.2%    2.9%    0.9%    0.0%     0.0%
+//       theta on           4.0%    3.4%    2.8%    1.5%     0.5%
+//
+//   Real-recording on-time at debounces below 100 ms is not measured. If a
+//   practitioner wants the high-beta guard to keep catching shorter bursts,
+//   25-50 ms is the range to try; the cost is the chatter this is here to
+//   remove. What the debounce costs: a genuine artifact passes for the debounce
+//   time before the tone is cut (a jaw clench is audible for about its first
+//   200 ms - the muscle reading's smoothing plus the debounce); a percentile
+//   guard no longer fires at a fixed ~5% rate - see above; and each debounced
+//   guard has one extra declared threshold (`threshold/<guard>_guard_t`) that
+//   appears in the taps. Existing tap names are unchanged. In "adaptive" guard
+//   style the rate controls (`hbeta_inhibit_rate`, `theta_inhibit_rate`) stay
+//   live: a running change moves the declared guard threshold on both backends
+//   (tested). At the 4 ms floor (one sample at 250 Hz; the engine refuses a
+//   zero-length hold) the guards are sample for sample the un-debounced ones
+//   (tested at 250 Hz only).
+//
+// EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
+//   `eye_guard` and `eye_guard_uv`) - the same self-contained block as
+//   `theta_down.refrain`, same metric, controls and defaults
+//   (tests/test_smr_consolidated.py checks they resolve identically). Its
+//   header has the measured values, including on two real recordings, and the
+//   reasoning; in short: a 1.3-4 Hz rectified, 200 ms-smoothed amplitude
+//   against a limit RELATIVE to the warm-up (its median of that amplitude x
+//   `eye_guard_margin`, 2.0; it replaced a fixed 11 uV limit that a live
+//   session sat on), marking blink samples unobservable so the reward's streak
+//   freezes. It uses `flag()`, NOT this file's artifact
+//   rule of muting, because a blink barely reaches the SMR band. Measured on
+//   both backends at 1.1.0: a 100 uV, 0.3 s blink moved `smr_envelope` by at
+//   most +0.15 / -0.33 uV on ~8 uV and the tone by at most +0.011 / -0.025 - it
+//   does not swell the tone, so the eye guard has nothing to silence. At 1.2.0
+//   a blink DOES silence the tone, but through the theta guard: its 4-7 Hz
+//   content lifts the theta envelope far over its limit, and on both backends a
+//   100 uV, 0.3 s blink silences the tone from 408 to 888 ms after onset (its
+//   theta level crosses the held limit from 312 ms; the 100 ms guard debounce,
+//   then the theta mute plus its 200 ms release), while the reward loses 0 s.
+//   That is consistent with this file's rule that artifact silences everything
+//   (tested). WHAT THE EYE GUARD ADDS HERE IS
+//   LITTLE. It marks blink samples unobservable, which freezes the reward's
+//   streak - but the reward is a 4 ms de-bounce with no tolerance and SMR
+//   barely moves on a blink, so there is little at stake. Measured on both
+//   backends (tested): with SMR steady above threshold, `reward.event.holds`
+//   through a 100 uV blink is identical sample for sample with the guard on and
+//   off; with SMR sitting on its threshold and the reward chattering, the guard
+//   holds `holds` at its pre-blink value and so differs on 116 ms of a 2 s
+//   window, with one reward onset fewer. It is here so the block is
+//   the same in every protocol that carries it, and it starts to matter if this
+//   file ever gets a duration criterion. It cannot tell a blink from genuine
+//   large slow (delta) activity above the limit, and misses blinks under it.
+//   NOT USABLE AT FRONTAL
+// SITES AS IT STANDS (measured live). `theta_down` was
+//     run live with the electrode at a frontal midline site (Fz), eyes open,
+//     with the earlier 0.5-4 Hz detector. Over the warm-up and first two
+//     minutes: 1-3 Hz activity 15-45 uV (under 10 uV at Cz on the same
+//     person); the theta envelope read 6.4-9.8 uV against about 4 at Cz; its
+//     correlation with an offline 4-7 Hz envelope fell to 0.48 (0.84 at Cz);
+//     the tone separated low from high real theta only weakly (0.44 vs 0.33;
+//     at Cz 0.76 vs 0.22); the warm-up-seeded threshold landed at 7.7 uV
+//     because eye activity inflated the warm-up; and the eye guard was on
+//     91-100% of the time. At frontal sites with eyes open the theta envelope
+//     is dominated by eye activity, which a flag-only guard cannot keep out of
+//     the tone, whatever its limit. A future template must make the guard
+//     (and more) site-dependent; this file does not.
+//
+// CHANGES
+//   1.2.0 - theta guard: `flag()` (pause credit) -> `mute(release: 200 ms)`;
+//     in adaptive guard style `theta_inhibit_rate` 80 -> 95, so it cuts the
+//     top ~5% of the trainee's own recent theta (in the default held style
+//     its limit is 3x the warm-up median - see GUARD LIMITS). High-beta and
+//     theta mutes debounced (`guard_debounce`, 100 ms). Guard limits held from
+//     the warm-up by default (warm-up median x a per-guard margin;
+//     `guard_style`, `emg_guard_style`). The muscle guard moved from
+//     `bandpower` to a debounced, smoothed 65-100 Hz envelope. Eye-movement
+//     guard added (`eye_guard`, default on; its limit is 2x the warm-up level;
+//     `eye_guard = "off"` is tested sample for sample against the file
+//     without the guard). Drowsiness guard added, off by default
+//     (`drowsy_guard`; see DROWSINESS GUARD). The corpus figures above are
+//     1.1.0's.
+//
 // SUPERSEDES `smr.refrain` in intent but NOT by retirement: anyone already
 //   assigned that protocol keeps running what they were assigned. Retiring it
 //   is a separate decision and a `meta.status` change.
@@ -82,11 +480,11 @@
 protocol "smr_consolidated" {
 
   meta {
-    version           = "1.1.0"
+    version           = "1.2.0"
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds"
     title             = "SMR training - continuous feedback"
-    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; theta and the 8-12 Hz band pause credit without taking it away."
+    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away."
     family            = "smr"
     threshold_style   = "selectable"
     status            = "draft"
@@ -106,6 +504,12 @@ protocol "smr_consolidated" {
       "smr_latency", "reward_dwell",
       "theta_inhibit_rate", "low_inhibit_rate", "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
+      "guard_style", "emg_guard_style",
+      "hbeta_guard_margin", "theta_guard_margin", "emg_guard_margin",
+      "hbeta_guard_uv", "theta_guard_uv", "emg_guard_uv",
+      "guard_debounce",
+      "drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv",
+      "eye_guard", "eye_guard_margin", "eye_guard_uv",
       "smr_threshold_uv",
     ]
   }
@@ -169,90 +573,170 @@ protocol "smr_consolidated" {
     live_tunable = true
   }
 
-  // EMG artifact guard — muscle (jaw/neck) shows up 50-100 Hz. `artifact_guard`
-  // toggles the guard on/off; refrain's inhibit resolver requires `threshold`
-  // to be a literal constructor call (no top-level mode fold there, unlike
-  // threshold.type above), so on/off is folded one level down, inside the
-  // `target_pct` ARGUMENT: "on" uses the tunable `artifact_strictness`
-  // percentile floor a burst must cross before muting; "off" pins it to 100
-  // (the window's own historical max), which in practice never trips.
+  // Muscle guard. A 65-100 Hz declared-latency envelope (50 ms; the band's
+  // floor is 29 ms) in place of the old `bandpower(..., window: 100 ms)`, so
+  // that it can take the debounce and a microvolt limit like the other
+  // guards (see GUARD LIMITS in the header). `artifact_guard = "off"` pins
+  // the limit where it cannot trip, in either style.
+  derive "emg_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (65 Hz, 100 Hz), latency: 50 ms),
+    ]
+  }
+
+  // The guard reads its envelope divided by its margin (baseline style only;
+  // divided by exactly 1 in adaptive style), so "envelope over margin x the
+  // warm-up median" becomes a comparison with the seeded median itself - the
+  // engine does not accept an expression as a limit.
+  // The 65-100 Hz envelope is band-pass plus magnitude and is not averaged:
+  // on muscle-like noise it swings every ~20 ms, so it almost never stays
+  // over a limit for the debounce. A 200 ms exponential average makes it a
+  // level the debounce can hold (see GUARD LIMITS in the header).
+  derive "emg_smooth" {
+    from = "emg_envelope"
+    pipeline = [ smooth(tau: 200 ms) ]
+  }
+  derive "emg_guard_level" {
+    formula = "emg_smooth" / (emg_guard_style == "baseline" ? emg_guard_margin : 1)
+  }
+  threshold "emg_guard_t" {
+    signal = "emg_guard_level"
+    type   = emg_guard_style == "baseline"
+               ? absolute(value: artifact_guard == "on" ? emg_guard_uv : 1000000000 uV)
+               : percentile(
+                   target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+                   window: 2 min
+                 )
+  }
   inhibit "emg" {
-    metric    = bandpower(input: "raw", band: (50 Hz, 100 Hz), window: 100 ms)
-    threshold = percentile(
-      target_pct: artifact_guard == "on" ? artifact_strictness : 100,
-      window: 2 min
-    )
+    metric    = hold_for(condition: above("emg_guard_level", "emg_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
     action    = mute(release: 200 ms)
   }
 
-  // High-beta guard - mutes the output rather than gating the reward (see
-  // header). The threshold must be a literal constructor call; its own rate
-  // control keeps it independent of the theta and low-band vetoes.
-  //
-  // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
-  // inhibit's metric must be a primitive call, so a guard that watches an
-  // existing derive needs some primitive to carry it through - reading the
-  // declared-latency envelope rather than adding a second bandpower stage with
-  // its own unchosen delay. This file used `passthrough(input: ...)` and called
-  // it refrain's documented form for that. BOTH HALVES OF THAT WERE WRONG.
-  // `PassthroughImpl`'s own docstring calls it a "first-class identity
-  // MONTAGE" that "requires exactly one source channel" - it is the sanctioned
-  // replacement for the `referential(reference: "device")` workaround, not a
-  // compute node. And `refrain-core` never implemented it as one: its compute
-  // dispatch ends `other => panic!("PoC: unsupported compute primitive")`, and
-  // `passthrough` appears in that crate only as a montage. The Python resolver
-  // accepts it because it checks only that the metric IS a call.
-  // So the protocol ran on the Python reference backend and FAILED TO START on
-  // the Rust one - and the recorder resolves its default `auto` to Rust
-  // whenever the wheel is importable, which it is, so this protocol could not
-  // have run a session. Measured: 46 of the 47 protocols in this library build
-  // and step on both backends; this was the one that did not.
-  // `linear(x, midpoint, slope)` is an affine map, so slope 1 about 0 is the
-  // identity, and Rust implements it. Verified bit-identical, not assumed. On
-  // one recording, same chunking: `reward.event.holds` and `muted` hash
-  // identical between the two metrics on Python AND between Python and Rust
-  // with this metric, while `output/audio_gain` differs by at most 8.3e-15 -
-  // last-bit rounding in the sigmoid, on the continuous tone value and not on
-  // the reward or the gate. Then over the whole twelve-recording corpus on the
-  // RUST backend: 27.8% reward time, 6.8% audible, 65.8% silent, 10.7 onsets
-  // per minute, theta muting 19.0% and the low band 14.3% - every figure
-  // identical to the Python replay of the `passthrough` version. So the
-  // numbers in this header are production-backend numbers, and the metric
-  // change moved none of them.
-  // The proper fix is upstream - either implement `passthrough` as a compute
-  // primitive in refrain-core, or give the language a way for an inhibit to
-  // name a derive directly. Revert this to whichever lands.
-  // The idiom still costs the editor: a wrapped derive is the one shape here
-  // that catalog v1's matcher cannot read (see tests/test_corpus_roundtrip.py's
-  // KNOWN_GAPS entry), and that is unchanged by which primitive wraps it.
-  // 95 is the loosest the rate control allows, on purpose: this is the guard
-  // that takes the SOUND away, and a percentile decides how often it fires
-  // regardless of the signal. See the header.
+  // High-beta and theta guards: DEBOUNCED MUTES with a held or rolling limit
+  // (see GUARD LIMITS and GUARD DEBOUNCE in the header). Each limit lives in
+  // a declared threshold so the `hold_for` can name it; the mute cuts the
+  // tone only once the envelope has been over it for `guard_debounce`, and
+  // stays cut while it remains over. `absolute(value: 0.5)` reads the hold's
+  // true/false. Adaptive-style rates: 95, the loosest each range allows -
+  // these guards take the SOUND away.
+  // Theta is a mute since 1.2.0 (see FIVE GUARDS for why it is not a flag).
+  // The guard reads its envelope divided by its margin (baseline style only;
+  // divided by exactly 1 in adaptive style), so "envelope over margin x the
+  // warm-up median" becomes a comparison with the seeded median itself - the
+  // engine does not accept an expression as a limit.
+  derive "hbeta_guard_level" {
+    formula = "high_beta_envelope" / (guard_style == "baseline" ? hbeta_guard_margin : 1)
+  }
+  threshold "hbeta_guard_t" {
+    signal = "hbeta_guard_level"
+    type   = guard_style == "baseline"
+               ? absolute(value: hbeta_guard_uv)
+               : percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+  }
   inhibit "hbeta" {
-    metric    = linear("high_beta_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: hbeta_inhibit_rate, window: 2 min)
+    metric    = hold_for(condition: above("hbeta_guard_level", "hbeta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
     action    = mute(release: 200 ms)
   }
 
-  // Theta and low-band guards - the two that used to be `below` terms inside
-  // the reward conjunction. `kind = "artifact"` is what makes the move worth
-  // making: it tells the engine these samples are UNOBSERVABLE rather than
-  // failed, so the dwell freezes its streak and its dip counter instead of
-  // resetting them. Without the label a contaminated stretch longer than the
-  // tolerance would reset the streak through the dip path and the move would
-  // buy nothing. Percentile-only in both threshold styles - see the header's
-  // second cost. The `linear(..., slope: 1)` identity is how a guard reads an
-  // existing derive at all; the header says why it is not `passthrough`.
-  inhibit "theta" {
-    metric    = linear("theta_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: theta_inhibit_rate, window: 2 min)
-    action    = flag()
-    kind      = "artifact"
+  // The guard reads its envelope divided by its margin (baseline style only;
+  // divided by exactly 1 in adaptive style), so "envelope over margin x the
+  // warm-up median" becomes a comparison with the seeded median itself - the
+  // engine does not accept an expression as a limit.
+  derive "theta_guard_level" {
+    formula = "theta_envelope" / (guard_style == "baseline" ? theta_guard_margin : 1)
   }
+  threshold "theta_guard_t" {
+    signal = "theta_guard_level"
+    type   = guard_style == "baseline"
+               ? absolute(value: theta_guard_uv)
+               : percentile(target_pct: theta_inhibit_rate, window: 2 min)
+  }
+  inhibit "theta" {
+    metric    = hold_for(condition: above("theta_guard_level", "theta_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
+  }
+
+  // Drowsiness guard (see DROWSINESS GUARD in the header): a held limit on
+  // the SLOW theta trend. Blinks lift theta for half a second; a sustained
+  // rise in slow activity lifts it for tens of seconds - so the guard watches
+  // `theta_envelope` through a `drowsy_window` exponential average, against
+  // the warm-up median of that average x `drowsy_margin`. Held by design, not
+  // following `guard_style`: a rolling percentile would forgive exactly the
+  // sustained rise this is for.
+  derive "theta_slow" {
+    from = "theta_envelope"
+    pipeline = [ smooth(tau: drowsy_window) ]
+  }
+  derive "drowsy_guard_level" {
+    formula = "theta_slow" / drowsy_margin
+  }
+  threshold "drowsy_guard_t" {
+    signal = "drowsy_guard_level"
+    type   = absolute(value: drowsy_guard == "on" ? drowsy_guard_uv : 1000000000 uV)
+  }
+  inhibit "drowsy" {
+    metric    = hold_for(condition: above("drowsy_guard_level", "drowsy_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
+  }
+
+  // Low-band (8-12 Hz) guard - one of the two that used to be `below` terms
+  // inside the reward conjunction. `kind = "artifact"` tells the engine these
+  // samples are UNOBSERVABLE rather than failed, so the dwell freezes its
+  // streak and its dip counter instead of resetting them. Percentile-only in
+  // both threshold styles.
+  // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
+  // inhibit's metric must be a primitive call, so a guard that reads an
+  // existing derive directly needs some primitive to carry it. This file
+  // once used `passthrough(input: ...)`: the Python resolver accepts it, but
+  // it is an identity MONTAGE, not a compute node, and refrain-core panics on
+  // it ("PoC: unsupported compute primitive"), so the protocol could not
+  // start on the Rust backend a recorder session runs. `linear` with slope 1
+  // about 0 is the identity, Rust implements it, and the swap was verified
+  // bit-identical on the replay corpus. The same idiom carried the high-beta
+  // (and theta) guards until their debounce moved them onto `hold_for`. It
+  // costs the editor (see tests/test_corpus_roundtrip.py's KNOWN_GAPS).
 
   inhibit "low" {
     metric    = linear("low_envelope", midpoint: 0 uV, slope: 1)
     threshold = percentile(target_pct: low_inhibit_rate, window: 2 min)
+    action    = flag()
+    kind      = "artifact"
+  }
+
+  // --- Eye-movement guard (self-contained: this derive, this inhibit and the
+  // `eye_guard` / `eye_guard_uv` controls; see the header) ---
+  // Slow-wave amplitude in uV: band-limit to 1.3-4 Hz (above slow contact
+  // wobble), rectify, then a 200 ms exponential average - fast to rise on a
+  // blink, slow enough to outlast the tail it leaves in the theta envelope.
+  derive "eye_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (1.3 Hz, 4 Hz), order: 2),
+      rectify(),
+      smooth(tau: 200 ms),
+    ]
+  }
+
+  // The limit is relative to the warm-up: `eye_guard_uv` is seeded at the
+  // warm-up median of `eye_level`, and the level is divided by
+  // `eye_guard_margin` because the engine takes no expression as a limit.
+  derive "eye_guard_level" {
+    formula = "eye_level" / eye_guard_margin
+  }
+
+  // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
+  // and `flag()` leaves the tone alone (the header says why not `mute` or
+  // `freeze`). On/off folded inside the `value` argument the way
+  // `artifact_guard` folds its own.
+  inhibit "eye" {
+    metric    = linear("eye_guard_level", midpoint: 0 uV, slope: 1)
+    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
     action    = flag()
     kind      = "artifact"
   }
@@ -282,7 +766,8 @@ protocol "smr_consolidated" {
 
   output {
     // ONE SOUND, NOT TWO. `audio_chime` is deliberately UNBOUND. With no
-    // duration criterion the reward is held ~60% of the session, so a chime
+    // duration criterion the reward is held ~60% of the session (measured at
+    // 1.1.0, not re-measured), so a chime
     // on `reward.event` fires 93 TIMES A MINUTE at the 4 ms de-bounce and
     // 37/min even at 250 ms (n=13, measured) - more than one a second, which
     // is a buzzer rather than a reinforcer. Taming it with the de-bounce
@@ -400,10 +885,12 @@ protocol "smr_consolidated" {
     }
 
     // --- Advanced: inhibit rates ---
+    // 95 since 1.2.0 (was 80 as a credit pause): theta now takes the sound
+    // away, so it sits at the rare end of its range, like high-beta.
     theta_inhibit_rate = percent {
-      default      = 80
+      default      = 95
       range        = (50, 95)
-      label        = "Theta inhibit rate"
+      label        = "Theta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
     low_inhibit_rate = percent {
@@ -415,7 +902,7 @@ protocol "smr_consolidated" {
     hbeta_inhibit_rate = percent {
       default      = 95
       range        = (50, 95)
-      label        = "High-beta inhibit rate"
+      label        = "High-beta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
 
@@ -428,10 +915,154 @@ protocol "smr_consolidated" {
     artifact_strictness = percent {
       default      = 95
       range        = (50, 99)
-      label        = "Artifact guard strictness"
+      label        = "Artifact guard strictness (adaptive muscle style only)"
       live_tunable = true
     }
 
+    // --- Advanced: guard limits (see GUARDS in the header) ---
+    // "baseline": each cutting guard's limit is a microvolt level seeded from
+    // the warm-up and then held (like `threshold_style` for the reward);
+    // "adaptive": the guard's own 2-minute rolling percentile, as before.
+    guard_style = mode {
+      choices = ["baseline", "adaptive"]
+      default = "baseline"
+      label   = "Guard limits (high-beta, theta)"
+    }
+    // The muscle guard has its own style. Default "baseline" at a 1.5 margin,
+    // on the 65-100 Hz band; "adaptive" re-centres (see GUARD LIMITS).
+    emg_guard_style = mode {
+      choices = ["baseline", "adaptive"]
+      default = "baseline"
+      label   = "Muscle guard limit"
+    }
+    // How far over the warm-up median each guard's envelope must go before it
+    // cuts the tone (baseline style). Live.
+    hbeta_guard_margin = number {
+      default      = 2
+      range        = (1.0, 20)
+      label        = "High-beta limit (x warm-up median)"
+      live_tunable = true
+    }
+    theta_guard_margin = number {
+      default      = 3
+      range        = (1.0, 20)
+      label        = "Theta limit (x warm-up median)"
+      live_tunable = true
+    }
+    emg_guard_margin = number {
+      default      = 1.5
+      range        = (1.0, 20)
+      label        = "Muscle limit (x warm-up median)"
+      live_tunable = true
+    }
+    hbeta_guard_uv = voltage {
+      default      = 6.0 uV
+      range        = (0.5 uV, 50 uV)
+      label        = "High-beta base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "high_beta_envelope"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+    theta_guard_uv = voltage {
+      default      = 10.0 uV
+      range        = (1.0 uV, 60 uV)
+      label        = "Theta base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "theta_envelope"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+    emg_guard_uv = voltage {
+      default      = 5.0 uV
+      range        = (0.5 uV, 100 uV)
+      label        = "Muscle base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "emg_smooth"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+
+    // --- Advanced: drowsiness guard (see DROWSINESS GUARD in the header) ---
+    // Off by default: measured on one drowsy block only (see the header).
+    drowsy_guard = mode {
+      choices = ["off", "on"]
+      default = "off"
+      label   = "Drowsiness guard"
+    }
+    // The averaging window of the slow theta trend. Resolve-time only.
+    drowsy_window = duration {
+      default      = 30 s
+      range        = (5 s, 60 s)
+      label        = "Drowsiness window"
+      live_tunable = false
+    }
+    // How far the slow theta trend must rise over its warm-up median. Live.
+    drowsy_margin = number {
+      default      = 1.4
+      range        = (1.1, 2.0)
+      label        = "Drowsiness limit (x warm-up level)"
+      live_tunable = true
+    }
+    // The warm-up median of the slow theta trend, seeded and held. A large
+    // transient early in the seed window loosens it (see the header).
+    drowsy_guard_uv = voltage {
+      default      = 5.0 uV
+      range        = (0.5 uV, 60 uV)
+      label        = "Drowsiness base level"
+      live_tunable = true
+      seed = percentile {
+        from       = "theta_slow"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+
+    // --- Advanced: guard debounce (resolve-time only; see GUARD DEBOUNCE) ---
+    // How long a muscle, high-beta, theta or drowsiness excursion must last
+    // before its mute cuts the tone. 4 ms is the floor (the engine refuses a
+    // zero-length hold): one sample at 250 Hz, where it reproduces the
+    // un-debounced guards (tested at 250 Hz only); several at higher rates.
+    guard_debounce = duration {
+      default      = 100 ms
+      range        = (4 ms, 300 ms)
+      label        = "Guard debounce"
+      live_tunable = false
+    }
+
+    // --- Advanced: eye-movement guard (see the header) ---
+    eye_guard = mode {
+      choices = ["on", "off"]
+      default = "on"
+      label   = "Eye-movement guard"
+    }
+    // How far the slow-wave level must rise over the warm-up median to count
+    // as eye movement. Live.
+    eye_guard_margin = number {
+      default      = 2
+      range        = (1.2, 6)
+      label        = "Eye-movement limit (x warm-up median)"
+      live_tunable = true
+    }
+    // The warm-up median of `eye_level`, seeded and held; live-tunable. The
+    // default applies only if seeding is bypassed.
+    eye_guard_uv = voltage {
+      default      = 5.5 uV
+      range        = (0.5 uV, 200 uV)
+      label        = "Eye-movement base level"
+      live_tunable = true
+      seed = percentile {
+        from       = "eye_level"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
     // --- Advanced: baseline-mode absolute thresholds (seeded) ---
     smr_threshold_uv = voltage {
       default      = 2.0 uV
