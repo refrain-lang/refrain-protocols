@@ -146,8 +146,13 @@ def _window(streams: dict, start_s: float, end_s: float) -> dict:
 WARMUP = (WARMUP_S, 5.0, 3.0, 1.5)
 
 
-def _session(run_segments, backend, *, blink_at=None, blink_uv=0.0, fine=None, **bindings):
+def _session(run_segments, backend, *, blink_at=None, blink_uv=0.0, fine=None,
+             slow_uv: float = 0.0, **bindings):
+    """`slow_uv` adds 1.3-4 Hz noise at that rms, so the eye guard's relative
+    limit has a slow-activity level to be relative to (see SLOW below)."""
     x = _signal([WARMUP, *run_segments])
+    if slow_uv:
+        x += eye_floor(len(x), rms=slow_uv)
     if blink_at is not None and blink_uv:
         n = int(0.3 * FS)
         at = int(blink_at * FS)
@@ -178,7 +183,7 @@ def test_resolves_and_steps_on_both_backends(backend):
 
 def test_declared_latency_meets_floor():
     ir = ir_to_json_obj(_ir(Q21))
-    want = {"theta_envelope": 340.0, "high_beta_envelope": 320.0, "emg_envelope": 50.0}
+    want = {"theta_envelope": 400.0, "high_beta_envelope": 320.0, "emg_envelope": 50.0}
     envelopes = {
         n for n, d in ir["derives"].items() if _chain(d["expression"])[0] == ["band_envelope"]
     }
@@ -204,9 +209,18 @@ def test_chime_is_unbound():
 # --------------------------------------------------------------------------
 # the tone follows theta, and only theta
 # --------------------------------------------------------------------------
+# A little slow activity (2 uV rms at 1.3-4 Hz; the eye reading's warm-up
+# median is then about 1.45 uV, a quarter of what real recordings showed).
+# The bare test signal has almost none (median 0.64 uV), so the eye guard's
+# limit sits at 1.3 uV, 6 uV of theta leaks past it on its own, and since the
+# guard holds the tone a theta step is then frozen out - see
+# test_a_theta_rise_on_a_silent_slow_band_latches_the_hold.
+SLOW = 2.0
+
+
 @pytest.mark.parametrize("backend", _backends())
 def test_tone_rises_when_theta_falls(backend):
-    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend)
+    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend, slow_uv=SLOW)
     # Skip the first second of each segment: the envelope's own delay.
     low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
     high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
@@ -434,7 +448,7 @@ def test_eye_guard_covers_the_theta_tail(backend):
     # Theta over threshold BECAUSE of the blink (over in the blink run, not in
     # the matched run without it - the floor itself pushes theta over now and
     # then, and no blink detector should cover that). Measured at margin 2.0:
-    # 356 ms of such samples, 100% covered. Pinned as a band.
+    # 388 ms of such samples, 100% covered. Pinned as a band.
     blink = _window(eye_session(PATH, backend, blink_uv=100.0), BLINK_AT, BLINK_AT + 2.0)
     floor = _window(eye_session(PATH, backend), BLINK_AT, BLINK_AT + 2.0)
     due = (blink["theta_envelope"] > blink["theta_t"]) & ~(floor["theta_envelope"] > floor["theta_t"])
@@ -459,7 +473,7 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
     # it lowers the tone and drops the reward with the guard on.
     s = _session(
         [(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 6.0, 0.5)], backend,
-        fine=(WARMUP_S + 9.0, WARMUP_S + 14.0), eye_guard="on",
+        fine=(WARMUP_S + 9.0, WARMUP_S + 14.0), slow_uv=SLOW, eye_guard="on",
     )
     low = _window(s, WARMUP_S + 1, WARMUP_S + 10)
     high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
@@ -469,6 +483,24 @@ def test_sustained_theta_is_still_scored_with_guard_on(backend):
     # floor's own band while theta is up.
     e = eye_session(PATH, backend, run=(20.0, 5.0, 6.0, 0.5))
     assert _window(e, WARMUP_S, WARMUP_S + 20)["inhibit/eye"].mean() <= 0.03
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_a_theta_rise_on_a_silent_slow_band_latches_the_hold(backend):
+    # A KNOWN LIMIT, pinned so it is not rediscovered: the guard's limit is
+    # twice the warm-up's slow-activity level. With almost none in the warm-up
+    # (this signal: median 0.64 uV, limit 1.3 uV) a real theta rise to 9 uV
+    # leaks enough into 1.3-4 Hz to keep the guard up, and the hold then keeps
+    # the tone at its low-theta level for as long as theta stays high. With
+    # 2 uV rms of slow activity the same rise is followed (the tests above).
+    s = _session([(10.0, 5.0, 1.5, 0.5), (10.0, 5.0, 9.0, 0.5)], backend,
+                 fine=(WARMUP_S + 10.0, WARMUP_S + 20.0))
+    low = _window(s, WARMUP_S + 1, WARMUP_S + 10)["output/audio_gain"].mean()
+    high = _window(s, WARMUP_S + 11, WARMUP_S + 20)
+    assert (high["held"] > 0.5).mean() >= 0.95
+    assert not high["muted"].any()
+    assert abs(high["output/audio_gain"].mean() - low) < 0.1, (
+        "the tone followed theta - the latch is gone; rewrite the header's note")
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -534,7 +566,7 @@ def assert_a_blink_does_not_move_the_tone(backend: str, path: Path, *, flag_move
     """Through a blink and for 1.5 s after it the audible tone stays where it was.
 
     Wherever the tone is not silenced by a mute it is `within` its pre-blink
-    value (0.03; measured 0.015 at most in theta_down), and while held it is
+    value (0.03; measured 0.005 in theta_down), and while held it is
     exactly the value from just before the hold. `flag_moves` is how far the `flag()` copy
     must move over the same samples, so that this is known to test something:
     0.5 where the tone follows theta (measured 0.87).

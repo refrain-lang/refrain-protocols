@@ -68,23 +68,35 @@
   action changes from `flag()` to `hold(release: 200 ms)` (Refrain 0.29):
   while the guard is up, and for 200 ms after, the tone repeats the value it
   had just before, then follows theta again. Detection, limit and every
-  other guard are unchanged. All figures are synthetic (a 0.3 s blink shape;
-  2026-12-01); no recording has been replayed through it.
+  other guard are unchanged. The theta reading's delay (`theta_latency`)
+  goes from 340 to 400 ms, so that the guard is usually up before a blink
+  reaches the tone; the tone reacts to everything 60 ms later. All figures
+  are synthetic (a 0.3 s blink shape; 2026-12-01); no recording has been
+  replayed through it, and the real-recording tables in the header are
+  1.0.0's.
   - **A blink no longer dips the tone.** On the tests' steady signal a 100 uV
-    blink moved the tone 0.87 before and 0.012 now, held for about 1.7 s
+    blink moved the tone 0.87 before and 0.005 now, held for about 1.7 s
     (tested on both backends). On a realistic slow-activity floor the tone is
     held about 1.0 s per 100 uV blink and the blink-caused movement still
-    heard falls from 0.79 to 0.05 (median of 20 runs).
+    heard falls from 0.79 to 0.01 (median of 20 runs).
   - **A blink can still leave the tone frozen slightly off its pre-blink
     level.** The guard sometimes rises after the tone has started to move,
-    and the hold then keeps that moved value: over 0.1 in 8 of 20 runs at
-    100 uV, 0.42 at worst. Blinks of about 50 uV are mostly missed, as before.
+    and the hold then keeps that moved value: over 0.1 in 1 of 20 runs at
+    100 uV (0.32). With the reading left at 340 ms it was 8 of 20, which is
+    why it moved. Blinks of about 50 uV are mostly missed, as before.
+  - **A very quiet warm-up can latch the hold on a real theta rise.** The
+    guard's limit is twice the warm-up's slow-activity level; when that level
+    is under about 1.5 uV (the recordings measured sat near 5.4), theta's own
+    leak into the guard's band keeps the guard up, and the tone stays at its
+    low-theta level while theta is high (synthetic; pinned by a test).
   - **The cost: the tone does not follow theta while held.** One 100 uV
     blink every 3 s holds the tone about 38% of the time (synthetic); quiet
     slow activity alone, 5.6%.
   - **Scoring:** credit is paused through a blink as before, 200 ms longer
-    per guard event (the release counts as unreadable too). Seeded thresholds
-    are unchanged.
+    per guard event (the release counts as unreadable too). The hold does
+    not move the seeded thresholds; the slower reading moves the theta
+    threshold slightly (-4% on a realistic floor, under 0.2% on steady
+    signals).
   - **Hosts:** the engine's `held` tap is true while the tone is held;
     `muted` is not. An artifact indicator driven by `muted` alone shows
     nothing during a held stretch.

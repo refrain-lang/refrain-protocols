@@ -31,8 +31,9 @@ checks the site or stops this. Use Cz.
 - Input: one active site (`site`, default Cz) against the amplifier's
   reference. The host removes the electrode offset and mains hum before the
   engine (it must: an offset leaks into the theta reading).
-- Theta reading: a 4-7 Hz envelope with a declared delay of 340 ms
-  (`theta_latency`; the band's floor is 334 ms).
+- Theta reading: a 4-7 Hz envelope with a declared delay of 400 ms
+  (`theta_latency`; the band's floor is 334 ms). It was 340 ms until 1.0.0;
+  the extra 60 ms lets the eye guard rise before a blink reaches the tone.
 - Threshold: held at a level from the warm-up by default
   (`threshold_style = "baseline"`), or a 2-minute rolling percentile
   (`"adaptive"`).
@@ -69,21 +70,23 @@ the blink from being scored. What that looks like, on synthetic blinks:
 
 | | Before (1.0.0) | Now (1.1.0) |
 | --- | --- | --- |
-| Tone change through a 100 uV blink, steady test signal | 0.87 | 0.015 (tested) |
-| Blink-caused tone change still heard, realistic slow-activity floor, 100 uV (median of 20 runs / worst) | 0.79 / 0.89 | 0.05 / 0.42 |
-| Same, 200 uV | 0.88 / 0.93 | 0.02 / 0.13 |
-| Same, 50 uV | 0.65 / 0.80 | 0.29 / 0.75 |
+| Tone change through a 100 uV blink, steady test signal | 0.87 | 0.005 (tested) |
+| Blink-caused tone change still heard, realistic slow-activity floor, 100 uV (median of 20 runs / worst) | 0.79 / 0.89 | 0.01 / 0.32 |
+| Same change, 200 uV | 0.88 / 0.93 | 0.01 / 0.02 |
+| Same change, 50 uV | 0.65 / 0.80 | 0.27 / 0.59 |
 | Time the tone is held per 100 uV blink | none | about 1.0 s (up to 1.5 s; 1.7 s on the steady test signal) |
 | Share of time held, one 100 uV blink every 3 s | none | 39% |
 | Share of time held, quiet slow activity and no blinks | none | 5.6% |
 
 Three things to know about the hold:
 
-- **It is only as good as the guard's timing.** The tone starts to move about
-  a tenth of a second after a blink starts. If the guard rises later than
-  that, the hold keeps playing the already-moved level for the length of the
-  hold. At 100 uV this left more than 0.1 of movement in 8 of 20 runs. Small
-  blinks (about 50 uV) are mostly missed.
+- **It is only as good as the guard's timing: a blink can still leave the
+  tone frozen slightly off its pre-blink level.** If the guard rises after
+  the tone has started to move, the hold keeps playing the already-moved
+  level for the length of the hold. With the theta reading at 400 ms the
+  guard is usually up first: at 100 uV more than 0.1 of movement was left in
+  1 of 20 runs (it was 8 of 20 with the reading at 340 ms). Small blinks
+  (about 50 uV) are mostly missed: 14 of 20.
 - **While held, the tone carries no information.** A trainee who blinks every
   few seconds hears a tone that is standing still more than a third of the
   time.
@@ -104,7 +107,7 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
 | --- | --- | --- |
 | `theta_reward_rate` | 60 | the reward rate directly: raising it raises reward (an easier threshold). Deliberately not named `*_reward_pct`, because the recorder inverts sliders with that name, which would read backwards for a down-trained band |
 | `threshold_style` | baseline | held threshold from the warm-up, or a rolling percentile |
-| `theta_latency` | 340 ms | the theta reading's delay; fixed when compiled; not below 340 ms |
+| `theta_latency` | 400 ms | the theta reading's delay; fixed when compiled; not below 340 ms. Lower makes the tone quicker and lets more blinks reach it before the eye guard rises (340 ms: 8 of 20 synthetic 100 uV blinks, against 1 of 20) |
 | `guard_style`, `emg_guard_style` | baseline, baseline | high-beta and muscle: held limits from the warm-up, or rolling percentiles that re-centre within seconds |
 | `hbeta_guard_margin`, `emg_guard_margin` | 2.0, 1.5 | how far over its warm-up level a guard's reading must go to cut the tone; live |
 | `*_guard_uv` | seeded from the warm-up | the guard's base level (warm-up median); the limit is this times the margin; live |
@@ -145,6 +148,15 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
   28-59% on-time - and the tone is held still for at least that share of the
   session; the muscle limit and the theta threshold become very loose. Always
   run the warm-up.
+- **A very quiet warm-up can make the hold latch on real theta.** The eye
+  guard's limit is twice the slow-activity level in the warm-up. If that
+  level is unusually low (under about 1.5 uV; the two recordings measured sat
+  near 5.4 uV), a real rise in theta leaks enough into the guard's band to
+  keep it on, and the tone then stays at its low-theta level while theta is
+  high. Synthetic test: with a warm-up level of 0.9 uV, a rise to 9 uV held
+  the tone the whole time; at 2.7 uV, 8% of the time. If the tone does not
+  fall when theta clearly rises, raise `eye_guard_margin` or the base level
+  `eye_guard_uv`.
 - **If the tone seems stuck.** A tone that sits at one level while the
   trainee's state is clearly changing is probably being held by the eye
   guard (the host's `held` indicator, where it has one, confirms it). Check
@@ -153,7 +165,8 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
   so does restarting with a settled warm-up. `eye_guard = "off"` removes the
   hold, and blinks then dip the tone and are scored.
 - **On some contacts the guards fire much more.** On seven recordings from
-  2026-11-30 the tone was on 70-98% of block time; on one, the muscle guard
+  2026-11-30 (measured at version 1.0.0, not re-measured) the tone was on
+  70-98% of block time; on one, the muscle guard
   was on 16% of it (see the protocol header).
 - **Muscle tension.** Short bursts are caught. Sustained tension is cut
   reliably only when it lifts the 65-100 Hz level to about twice its relaxed
@@ -204,5 +217,7 @@ a session. Nothing here establishes a benefit of training.
 ## Revision history
 
 - 1.1.0 (2026-12-01): the eye guard holds the tone through a blink (it only
-  paused reward credit before, and the tone dipped). Needs Refrain 0.29.
+  paused reward credit before, and the tone dipped). The theta reading's
+  delay goes from 340 to 400 ms so the guard is usually up before a blink
+  reaches the tone. Needs Refrain 0.29.
 - 1.0.0 (2026-11-30): first version.

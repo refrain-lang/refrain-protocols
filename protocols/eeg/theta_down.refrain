@@ -26,7 +26,9 @@
 //   tables (default settings, 1.0.0) - 7 BrainBit Flex Cz recordings,
 //   2026-11-30 - MEASURED AT 1.0.0, NOT RE-MEASURED: the 1.1.0 hold does not
 //   change when the tone is silent, but it lengthens each credit pause by its
-//   200 ms release, so "reward held" may differ slightly. The hold's own
+//   200 ms release, and 1.1.0 also reads theta 60 ms later (`theta_latency`
+//   340 -> 400 ms), so "reward held" may differ slightly; tone time,
+//   interruptions and guard on-time do not depend on either. The hold's own
 //   figures (EYE-MOVEMENT GUARD) are synthetic, 2026-12-01; no recording has
 //   been replayed through it. Given recorder session folders, `python tools/guard_replay.py
 //   <sessions dir> <this file>` regenerates the tone, interruption and guard
@@ -36,7 +38,7 @@
 // HOW IT DIFFERS FROM `high_beta_down` SET TO 4-7 Hz (the retired
 //   `legacy/theta_down_cz` points there):
 //   - FRONT END: `band_envelope(band:, latency:)` with the delay written in
-//     the source (`theta_latency`, 340 ms), where `high_beta_down`'s
+//     the source (`theta_latency`, 400 ms), where `high_beta_down`'s
 //     bandpass -> hilbert -> magnitude -> smooth chain carries a delay nobody
 //     chose.
 //   - THE TONE IS CONTINUOUS AND UNGATED, and there is no chime. There, the
@@ -75,7 +77,8 @@
 // THE NARROWED-BAND LATENCY HAZARD. A `band_envelope` cannot be faster than
 //   its band is wide: below about 1000 / bandwidth ms it is less accurate than
 //   the chain it replaced. At 4-7 Hz the floor is 334 ms, and `theta_latency`
-//   cannot go below 340 ms. But the band edges are Advanced controls:
+//   cannot go below 340 ms (its default is 400 ms since 1.1.0 - see WHY THE
+//   THETA READING IS 400 ms under EYE-MOVEMENT GUARD). But the band edges are Advanced controls:
 //   NARROWING THETA BELOW ~2.9 Hz without raising `theta_latency` puts the
 //   envelope under its floor, and nothing stops it. The high-beta envelope
 //   (16-30 Hz, 320 ms, floor 72 ms) has room. tests/test_declared_latency.py
@@ -307,27 +310,29 @@
 //   `eye_guard` and `eye_guard_uv`; one self-contained block, written to be
 //   lifted into other protocols). A blink is a 50-200 uV slow transient with
 //   real 4-7 Hz content: a 100 uV, 0.3 s blink-shaped bump drives the theta
-//   envelope to about 15.6 uV against a 3 uV threshold for about 0.6 s (one-off
-//   synthetic measurement, 2026-11-30, not pinned), which would
+//   envelope to about 13.4 uV against a 3 uV threshold for about 0.63 s (one-off
+//   synthetic measurement at the 400 ms reading, 2026-12-01, not pinned; 15.6
+//   uV and 0.6 s at 340 ms), which would
 //   score as "theta went up". The guard marks those samples UNOBSERVABLE
 //   (`kind = "artifact"`): the reward's dwell freezes its streak, so
 //   `reward.event.holds` keeps its pre-blink value and the blink costs no
 //   credit (measured once on a synthetic blink: 0 s of reward lost, against
-//   0.60 s without the guard; the test pins the guard's loss at most 40% of
+//   0.63 s without the guard; the test pins the guard's loss at most 40% of
 //   the loss without it).
 //   WHAT THE TONE DOES DURING A BLINK: SINCE 1.1.0 IT HOLDS. The tone is the
 //   theta envelope's own sigmoid, so until 1.0.0 (`action = flag()`) the
-//   trainee heard every blink: the tone fell to about 0.08 for roughly half a
+//   trainee heard every blink: the tone fell to about 0.09 for roughly half a
 //   second. `action = hold(release: 200 ms)` (Refrain 0.29) suspends the tone
 //   where it was: while the guard is up, and for 200 ms after, `audio_gain`
 //   repeats the value it had at the last sample with no mute or hold gate up,
 //   then follows theta again. `mute`/`freeze` were never an option: they
 //   turn the dip into silence. All figures below: synthetic, a 0.3 s sin^2
 //   blink, 250 Hz, block time; "moved" is the largest change in the tone from
-//   blink onset to 1.5 s after the blink ends.
+//   blink onset to 1.5 s after the blink ends. 1.1.0 figures are at its 400 ms
+//   theta reading (re-measured 2026-12-01); 1.0.0 figures at its 340 ms.
 //     - ON THE TESTS' STEADY SIGNAL (pinned, both backends): a 100 uV blink
 //       moved the tone 0.87 from its pre-blink value at 1.0.0 and moves it
-//       0.015 now (the test allows 0.03). The tone is held from 96 to 1784 ms
+//       0.005 now (the test allows 0.03). The tone is held from 96 to 1784 ms
 //       after blink onset and follows theta again from there, sample for
 //       sample what the `flag()` file plays. That 1.7 s is the long end: this
 //       signal's eye band is nearly silent, so the guard's limit is low and it
@@ -342,39 +347,55 @@
 //         blink    blink-caused movement heard     guard rises   tone held
 //                  1.0.0 (flag)   1.1.0 (hold)     after onset   per blink
 //                  median         median / worst   median / max  median / max
-//          50 uV   0.65           0.29 / 0.75      318 ms / -    0.6 / 1.0 s
-//         100 uV   0.79           0.05 / 0.42      158 / 284 ms  1.0 / 1.5 s
-//         200 uV   0.88           0.02 / 0.13      128 / 144 ms  1.2 / 1.5 s
+//          50 uV   0.65           0.27 / 0.59      312 ms / -    0.6 / 1.0 s
+//         100 uV   0.79           0.01 / 0.32      158 / 284 ms  1.0 / 1.5 s
+//         200 uV   0.88           0.01 / 0.02      128 / 144 ms  1.2 / 1.5 s
 //
-//       THE HOLD IS ONLY AS GOOD AS THE GUARD'S ONSET. The tone starts to
-//       move 100-130 ms after a blink starts; the guard rises once the slow
-//       level passes 2x its warm-up median, which on a busy floor can be
-//       later. Whatever the tone has done by then is what the hold keeps
-//       playing: at 100 uV more than 0.1 in 8 of 20 runs, more than 0.05 in
-//       10. A 50 uV blink is mostly missed (in some runs the guard never
-//       rises before the dip is over), as it was for scoring. The release
-//       does not help with this; the detector's onset would have to.
+//       THE HOLD IS ONLY AS GOOD AS THE GUARD'S ONSET: A BLINK CAN STILL
+//       LEAVE THE TONE FROZEN SLIGHTLY OFF ITS PRE-BLINK LEVEL. The guard
+//       rises once the slow level passes 2x its warm-up median, which on a
+//       busy floor can be later than the tone starts to move. Whatever the
+//       tone has done by then is what the hold keeps playing: at 100 uV more
+//       than 0.1 in 1 of 20 runs (0.32), more than 0.05 in 3. A 50 uV blink
+//       is mostly missed (over 0.1 in 14 of 20; in one run the guard never
+//       rose), as it was for scoring. The release does not help with this.
+//     - WHY THE THETA READING IS 400 ms (`theta_latency`, 340 ms until
+//       1.0.0). At 340 ms the tone started to move a median 130 ms after a
+//       100 uV blink began and the guard rose at a median 158 ms, so the hold
+//       often froze a tone already on its way down: over 0.1 in 8 of 20 runs
+//       (median 0.05, worst 0.42). At 400 ms the tone starts to move at a
+//       median 166 ms (earliest 144) and the guard is usually up first: 1 of
+//       20. The detector is unchanged, so false holds are too. Measured
+//       against the alternatives on the same 20 seeds (runs over 0.1 at 100
+//       uV / share of a blink-free floor held): a lower limit of 1.5x, 1 /
+//       24.6%; detector smoothing 50 ms, 0 / 27.3%; theta reading 400 ms, 1 /
+//       5.6%; 450 and 500 ms no better than 400. WHAT IT COSTS: the tone
+//       reacts to everything 60 ms later, on a reading already a third of a
+//       second behind; and the seeded threshold moves a little (-4% on the
+//       realistic floor, under 0.2% on the steady test signals).
 //     - WHY 200 ms. The release has to cover what the guard itself does not:
 //       gaps where it drops out during a blink, and any tail of the theta
 //       envelope after it lets go. For 100 and 200 uV blinks the guard
-//       outlasts the tail on its own (the tone's blink-caused movement is
-//       over by 890 ms after onset at the latest; the guard typically stays
-//       up past 1000 ms), so any release from 100 ms leaves nothing audible
-//       after the guard first rises. At 50 uV the guard chatters; its gaps within
+//       mostly outlasts the tail on its own (the tone's blink-caused movement
+//       is over by 970 ms after onset at the latest; the guard typically
+//       stays up past 1000 ms), and a release of 200 ms leaves nothing
+//       audible after the guard first rises. At 50 uV the guard chatters; its gaps within
 //       0.9 s of onset were 32-184 ms. Same 20 seeds, movement let through
 //       after the guard first rises (runs over 0.02 / worst), and the share
 //       of time held with one 100 uV blink every 3 s (4 seeds, 60 s):
 //
 //         release               50     100    200    300    400    500 ms
-//         50 uV: runs / worst   13/.59 10/.48 3/.14  1/.06  0/0    0/0
-//         100 uV: runs / worst  1/.03  0/0    0/0    0/0    0/0    0/0
+//         50 uV: runs / worst   16/.74 14/.64 7/.44  3/.16  1/.05  0/0
+//         100 uV: runs / worst  4/.12  3/.03  0/0    0/0    0/0    0/0
 //         held, blink every 3 s 32%    34%    39%    43%    47%    51%
 //         held, floor alone     3.0%   4.0%   5.6%   7.1%   8.5%   10.0%
 //
 //       200 ms is the shortest release measured that bridges every gap seen
-//       (184 ms); each further 100 ms holds the tone about 4 more points of
-//       the time under frequent blinking, to tidy up blinks the guard mostly
-//       misses anyway. It is also the release the mutes use.
+//       (184 ms) and lets nothing through at 100 uV; each further 100 ms
+//       holds the tone about 4 more points of the time under frequent
+//       blinking, to tidy up 50 uV blinks the guard mostly misses anyway
+//       (their tail got longer with the 400 ms reading: 7 runs at 200 ms,
+//       where the 340 ms reading had 3). It is also the release the mutes use.
 //     - WHAT IT COSTS: TIME WITH THE TONE NOT FOLLOWING THETA. While held the
 //       tone tells the trainee nothing. One 100 uV blink every 3 s: held 39%
 //       of the time (the guard itself is up 29%). The floor alone, no blinks:
@@ -445,7 +466,7 @@
 //       defensible. Tail coverage is a measured property: on a realistic
 //       synthetic floor at 2.0 a 100 uV / 0.3 s blink has the guard on from
 //       136 to 1020 ms after onset and covers 100% of the samples where the
-//       blink itself pushes theta over threshold (356 ms); the floor alone
+//       blink itself pushes theta over threshold (388 ms); the floor alone
 //       has it on 1.1% of the time (both pinned with bands in the tests).
 //       Since 1.1.0 the guard holds the tone, so partial coverage is heard:
 //       whatever the blink does to the tone outside the guard's on-time (plus
@@ -484,6 +505,25 @@
 //       ~0.2 s) still fire it, correctly: they are artifacts too.
 //   What it does not catch: slow drifts and wobble below about 1.3 Hz, and eye
 //   movements or blinks that stay under 2x the warm-up level.
+//   A REAL THETA RISE CAN LATCH THE HOLD WHEN THE WARM-UP HAD ALMOST NO SLOW
+//   ACTIVITY. The limit is twice the warm-up's slow level, and theta leaks a
+//   little into 1.3-4 Hz. Synthetic, theta stepped from 1.5 uV to the level
+//   shown and held 20 s, share of that time the tone was held (3 seeds, Rust,
+//   2026-12-01; the first row is pinned by a test at 9 uV):
+//
+//     warm-up slow level (median)   theta 4.5   6 uV    9 uV    12 uV
+//     0.64 uV (the bare test signal)   0%       100%    100%    100%
+//     0.88 uV                          4%        18%    100%    100%
+//     1.45 uV                          5%         8%     24%     76%
+//     2.73 uV                          6%         6%      8%     12%
+//     5.37 uV (as on real recordings)  6%         6%      6%      6%
+//
+//   When it latches the tone stays at its low-theta level and credit stays
+//   paused for as long as theta stays up: the opposite of the feedback. The
+//   two recordings measured sat near 5.4 uV, where it does not happen; a
+//   warm-up level under about 1.5 uV would be needed. Under `flag()` the same
+//   leak paused credit only while the guard itself was on (45% of the time at
+//   6 uV on the bare signal) and never touched the tone.
 //   What it cannot tell apart: a blink from genuine large slow (delta)
 //   activity above the limit - both hold the tone and freeze credit.
 //   `eye_guard = "off"` pins
@@ -518,7 +558,9 @@
 //   1.1.0 - eye-movement guard: `flag()` (pause credit; the tone dipped on
 //     every blink) -> `hold(release: 200 ms)` (the tone stays where it was
 //     through the blink and for 200 ms after; credit paused as before, for
-//     200 ms longer per event). Needs Refrain 0.29. Nothing else changed.
+//     200 ms longer per event). Needs Refrain 0.29. `theta_latency` default
+//     340 -> 400 ms, so that the guard is usually up before a blink reaches
+//     the tone (range unchanged, 340-600 ms). Nothing else changed.
 //
 // WHAT HAS NOT BEEN ESTABLISHED
 //   - THE HOLD HAS NOT BEEN HEARD OR REPLAYED. Its figures are synthetic
@@ -535,7 +577,7 @@
 //     last 60 s of the 2 min warm-up and does not move afterwards. A warm-up
 //     spent drowsy, tense or blinking heavily sets the threshold the rest of
 //     the session is held to.
-//   - THE OUTPUT PATH IS UNMEASURED on real hardware: 340 ms of envelope plus
+//   - THE OUTPUT PATH IS UNMEASURED on real hardware: 400 ms of envelope plus
 //     transport and audio, never measured on a live rig.
 //   - NO SPATIAL CRITERION. Theta at one site; frontal-midline and posterior
 //     theta, and slow eye activity under the guard's limit, are not told apart.
@@ -584,7 +626,8 @@ protocol "theta_down" {
     montage = referential(active: site, reference: amp.reference)
   }
 
-  // The trained band. 340 ms: the 4-7 Hz floor is 334 ms.
+  // The trained band. 400 ms: the 4-7 Hz floor is 334 ms, and the extra 60 ms
+  // lets the eye guard rise before a blink reaches the tone (see the header).
   derive "theta_envelope" {
     from = "raw"
     pipeline = [
@@ -779,9 +822,10 @@ protocol "theta_down" {
       label        = "High-beta inhibit band high edge"
       live_tunable = false
     }
-    // Resolve-time only, like the band edges; floor 340 ms (see the header).
+    // Resolve-time only, like the band edges; floor 340 ms, default 400 ms
+    // (see the header for both).
     theta_latency = duration {
-      default      = 340 ms
+      default      = 400 ms
       range        = (340 ms, 600 ms)
       label        = "Theta envelope latency"
       live_tunable = false
