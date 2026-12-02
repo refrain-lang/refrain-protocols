@@ -1349,11 +1349,11 @@
       "name": "smr_consolidated",
       "draft": true,
       "meta": {
-        "version": "1.2.0",
+        "version": "1.3.0",
         "evidence": "exploratory",
         "description": "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds",
         "title": "SMR training - continuous feedback",
-        "summary": "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away.",
+        "summary": "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away. An optional chime marks an SMR burst.",
         "family": "smr",
         "threshold_style": "selectable",
         "status": "draft",
@@ -1364,7 +1364,7 @@
           "sleep_quality"
         ],
         "author": "Peak Mind",
-        "citation": "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band, the inhibit arrangement and the continuous tone here are not from that work",
+        "citation": "Sterman M.B., operant conditioning of the sensorimotor rhythm; the optional burst chime's bar as a multiple of the median envelope after Ossadtchi et al. 2017 (doi:10.1038/s41598-017-04012-0) and Belinskaia et al. 2020 (doi:10.1088/1741-2552/abc8d7), both on alpha. The band, the inhibit arrangement, the continuous tone, the shoulder test and the chime are not from any of that work",
         "control_ref": "library/operant/smr_sham@1.0",
         "advanced_controls": [
           "site",
@@ -1380,6 +1380,8 @@
           "hbeta_hi_hz",
           "smr_latency",
           "reward_dwell",
+          "burst_ratio",
+          "burst_dominance",
           "theta_inhibit_rate",
           "low_inhibit_rate",
           "hbeta_inhibit_rate",
@@ -1410,11 +1412,11 @@
       "name": "smr_consolidated_weighted",
       "draft": true,
       "meta": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "evidence": "exploratory",
         "description": "SMR (12-16 Hz) up-training on one fast, weighted declared-latency envelope (200 ms), rewarded continuously - practitioner-selected site, bands, and thresholds",
         "title": "SMR training - continuous feedback, fast reading",
-        "summary": "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away.",
+        "summary": "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away. An optional chime marks an SMR burst.",
         "family": "smr",
         "threshold_style": "selectable",
         "status": "draft",
@@ -1425,7 +1427,7 @@
           "sleep_quality"
         ],
         "author": "Peak Mind",
-        "citation": "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band, the inhibit arrangement and the continuous tone here are not from that work",
+        "citation": "Sterman M.B., operant conditioning of the sensorimotor rhythm; the optional burst chime's bar as a multiple of the median envelope after Ossadtchi et al. 2017 (doi:10.1038/s41598-017-04012-0) and Belinskaia et al. 2020 (doi:10.1088/1741-2552/abc8d7), both on alpha. The band, the inhibit arrangement, the continuous tone, the shoulder test and the chime are not from any of that work",
         "control_ref": "library/operant/smr_sham@1.0",
         "advanced_controls": [
           "site",
@@ -1441,6 +1443,8 @@
           "hbeta_hi_hz",
           "smr_latency",
           "reward_dwell",
+          "burst_ratio",
+          "burst_dominance",
           "theta_inhibit_rate",
           "low_inhibit_rate",
           "hbeta_inhibit_rate",

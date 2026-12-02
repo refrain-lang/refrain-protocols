@@ -115,6 +115,27 @@
     There a large blink is silenced by the theta mute, and a mute wins over a
     hold, so a hold would add time with the tone standing still and nothing
     that can be heard.
+- **`smr_consolidated` 1.2.0 -> 1.3.0 and `smr_consolidated_weighted` 1.0.0
+  -> 1.1.0: an optional chime when an SMR burst begins** (`burst_chime`, OFF
+  by default in both). The burst definition and its controls (`burst_ratio`,
+  `burst_dominance`) are `smr_burst`'s, on each file's own SMR reading; one
+  long burst gives one chime; it never sounds while a guard has silenced the
+  tone. With it off nothing that is heard or scored changes; with it on the
+  tone, the guards and reward time are still identical, and the chimes are
+  an extra count, seen by a host as events on `audio_chime` (now bound in
+  both files, firing only when the chime is on).
+  - **Why off.** Measured on seven recordings (63 minutes, read-only
+    replays): about 7 chimes a minute, against 5 on noise with the same
+    spectrum. Bursts found offline (signal over 2.5x its median) last a
+    median 144 ms; the chime comes 208 ms after one starts with the 200 ms
+    reading (29% still going) and 324 ms with the 320 ms reading (19% still
+    going; only 9% of bursts last that long). The 320 ms file cannot deliver
+    the chime inside a typical burst.
+  - **No setting fixes both.** A bar of 3.0 is specific (3-4 a minute against
+    1-2 on noise) but later in its burst; a 130 ms reading with a bar of 2.0
+    is timely (60% still going) and no better than noise. The sweep is in the
+    headers.
+  - Nobody has heard it.
 - **Engine requirement.** `theta_down` needs Refrain 0.29 or later: the eye
   guard's `hold` compiles to IR-JSON 0.9, which a 0.28 engine refuses at
   load. `smr_consolidated` and `smr_consolidated_weighted` need Refrain 0.28

@@ -1,4 +1,4 @@
-"""smr_consolidated.refrain 1.2.0: the theta mute and the eye guard, on BOTH backends.
+"""smr_consolidated.refrain 1.3.0: the theta mute and the eye guard, on BOTH backends.
 
 - Theta guard: a loose MUTE, arranged like the high-beta guard - by default
   3x the warm-up median, held ("adaptive" style: a 95th percentile) - it
@@ -90,9 +90,9 @@ def _after_onset(s: dict, seconds: float) -> dict:
     return _window(s, BLINK_AT, BLINK_AT + seconds)
 
 
-def test_version_is_1_2_0():
+def test_version_is_1_3_0():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
-    assert ir["meta"]["version"]["value"] == "1.2.0"
+    assert ir["meta"]["version"]["value"] == "1.3.0"
 
 
 def test_eye_guard_block_is_the_same_as_theta_down():
