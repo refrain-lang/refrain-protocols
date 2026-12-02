@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 — theta down, a reworked SMR, and a volume that follows two bands
+
 ### Added
 - **`lowbeta_up_alpha_down_volume` 1.0.0 (new, draft), titled "Low-beta up,
   alpha down".** 13-15 Hz up and 8-12 Hz down on one electrode, default Fz, as
