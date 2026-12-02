@@ -4,13 +4,13 @@ Companion guide for `smr_consolidated_weighted.refrain`.
 
 ## Status
 
-- Version 1.0.0, `status = "draft"`, evidence tier `exploratory`.
-- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
-  an older engine cannot load it.
+- Version 1.1.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.29 or later (the eye guard's hold). A host on an older
+  engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
   established is signal behaviour on recordings and synthetic signals, not any
   effect of training.
-- This protocol is `smr_consolidated` (1.2.0) with one difference: the SMR
+- This protocol is `smr_consolidated` (1.3.0) with one difference: the SMR
   reading uses the engine's weighted envelope design at 200 ms instead of the
   tapered design at 320 ms. Everything else is identical to
   `smr_consolidated`, and a test (`tests/test_smr_consolidated_weighted.py`)
@@ -23,6 +23,13 @@ amplitude continuously, the same aim as `smr_consolidated`. The faster reading
 is meant to let the tone follow SMR bursts while they are happening: the
 median raised-SMR stretch on the measured recordings lasted about 330 ms, so a
 320 ms reading mostly reacts as a burst ends.
+
+**Do not use this protocol at a frontal site (Fz, F3, F4, Fp1, Fp2).** Since
+version 1.1.0 the eye guard holds the tone still while it is on, where before it
+only paused reward credit. Near the eyes that guard was measured on 91-100% of
+the time, so at a frontal site the tone would stand still for a large part of
+the session and carry little feedback. Nothing in the protocol checks the
+site or stops this. It is for sensorimotor sites (Cz, C3, C4).
 
 ## Signal path and training rule
 
@@ -46,8 +53,29 @@ limits), then `block_count` blocks of `block_len` (default 4 x 5 min) with
 ## Feedback
 
 One continuous tone (`audio_gain`), louder as SMR rises over its threshold. No
-chime. Guards that cut the tone silence it; the 8-12 Hz guard and the eye guard
-only pause reward credit.
+chime. Guards that cut the tone silence it; the 8-12 Hz guard only pauses
+reward credit.
+
+Since 1.1.0 a blink no longer cuts the tone. The eye guard holds the tone at
+the level it had while it is on and for 200 ms after, and the theta guard
+stands down meanwhile, exactly as in `smr_consolidated` 1.3.0; that guide's
+table ("What a blink sounds like, before and after") applies here figure for
+figure for silence, time held, a real theta rise and the 2 s cap on one eye
+event (re-measured on this file; the guards are the same blocks). Before, a
+100 uV blink cut the tone for 484 ms on the steady test signal and in 12 of
+20 runs on an ordinary contact; now in none.
+
+One thing is different here. The fast SMR reading reacts to the very start of
+a blink, before the eye guard has risen, so the level the hold keeps has
+already moved a little, and it is then played for the length of the hold
+(about a second). Synthetic blinks:
+
+| Blink | How far the held tone sits from its pre-blink level, this file | `smr_consolidated` (320 ms reading) |
+| --- | --- | --- |
+| 100 uV, steady test signal | 0.035 (tested) | 0.008 |
+| 200 uV, steady test signal | 0.086 (tested) | 0.008 |
+| 100 uV, ordinary contact, blink-caused (median / worst of 20) | 0.041 / 0.056 | 0.004 / 0.021 |
+| 200 uV, ordinary contact | 0.091 / 0.121 | 0.003 / 0.006 |
 
 ## Controls
 
@@ -86,12 +114,14 @@ fixed when the protocol is compiled (not live). Lower is faster and leakier
   28-59% on-time; the muscle and theta limits become very loose. Always run
   the warm-up.
 
-The rest of `smr_consolidated`'s notes apply too; do not use the eye guard's
-figures at frontal sites.
+The rest of `smr_consolidated`'s notes apply too, including what to do if
+the tone seems stuck.
 
-The known limits are the same as `smr_consolidated` (see its guide): the eye
-guard pauses credit but does not hold the tone through a blink; it is not
-suitable at frontal sites; the drowsiness guard is off by default and tuned on
+The known limits are the same as `smr_consolidated` (see its guide): the tone
+stands still for about a second per blink; slow activity that hovers around
+the eye guard's limit can hold the tone a large share of the time; at a
+frontal site the tone would stand still for much of the session; the
+drowsiness guard is off by default and tuned on
 one session; and the muscle guard catches bursts and strong sustained tension
 but lets most of a mild steady clench (1.5x its relaxed level) through.
 `tools/guard_replay.py` replays recorder sessions through this file as it does
@@ -100,8 +130,8 @@ through `smr_consolidated`.
 ## Recorded data and review
 
 Save the raw input and the engine's streams (`smr_envelope`, `smr_t`,
-`reward.event.holds`, `output/audio_gain`, every `inhibit/*`) as for
-`smr_consolidated`. Reward time and tone time are signal measures, not
+`reward.event.holds`, `output/audio_gain`, every `inhibit/*`, the `held` tap)
+as for `smr_consolidated`. Reward time and tone time are signal measures, not
 outcomes.
 
 ## Provenance
@@ -138,5 +168,8 @@ benefit.
 
 ## Revision history
 
+- 1.1.0 (2026-12-02): the eye guard holds the tone through a blink and the
+  theta guard stands down while it does, as in `smr_consolidated` 1.3.0.
+  Needs Refrain 0.29.
 - 1.0.0 (2026-11-30): first version - `smr_consolidated` 1.2.0 with the SMR
   reading on the weighted envelope at 200 ms.

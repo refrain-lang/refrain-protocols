@@ -6,11 +6,14 @@
 // - the reward just does not wait to see whether a burst lasts. Since 1.2.0
 //   two things differ from `smr_spindle` beyond that: theta MUTES on large
 //   excursions instead of pausing credit, and there is an eye-movement guard
-//   (see FIVE GUARDS and EYE-MOVEMENT GUARD below).
+//   (see FIVE GUARDS and EYE-MOVEMENT GUARD below). Since 1.3.0 that guard
+//   holds the tone through a blink, and the theta mute stands down while it
+//   does, so a blink no longer cuts the tone.
 //
-// NEEDS REFRAIN 0.28 OR LATER: the session uses `repeat { }` blocks and a phase
-//   duration bound to a control, which earlier resolvers reject (0.27 fails
-//   with "session.phases entries must be phase { ... } blocks").
+// NEEDS REFRAIN 0.29 OR LATER: the eye guard's `action = hold(release: ...)`
+//   is new in 0.29 and compiles to IR-JSON 0.9, which a 0.28 engine refuses at
+//   load. (The session's `repeat { }` blocks and control-bound phase duration
+//   already needed 0.28.)
 //
 // REAL-RECORDING FIGURES ARE NOT REPRODUCIBLE FROM THIS REPOSITORY: recordings
 //   are never committed, and no test pins them (the tests pin only synthetic
@@ -25,7 +28,12 @@
 //   2026-11-30; the eye guard's frontal-site figures - one live session,
 //   2026-11-30; the DROWSINESS GUARD table - one drowsy session and the same 2
 //   recordings, 2026-11-30. The seven-recording tables (default settings,
-//   1.2.0) - 7 BrainBit Flex Cz recordings, 2026-11-30. Given recorder session
+//   1.2.0, NOT RE-MEASURED AT 1.3.0: with the eye guard's hold and the theta
+//   stand-down the tone is silent less - the blinks' cuts are gone - and held
+//   instead, so "tone on", "interruptions" and the theta on-time are 1.2.0's)
+//   - 7 BrainBit Flex Cz recordings, 2026-11-30. Everything about the hold
+//   (EYE-MOVEMENT GUARD) is synthetic, 2026-12-02; no recording has been
+//   replayed through 1.3.0. Given recorder session
 //   folders, `python tools/guard_replay.py <sessions dir> <this file>`
 //   regenerates the tone, interruption and guard on-time columns;
 //   `--muscle-bursts` and `--muscle-sustained` regenerate the injected-noise
@@ -99,8 +107,9 @@
 //     seconds (about 6 s on one synthetic signal, 2026-11-30; not pinned).
 //     All three mutes are DEBOUNCED (see GUARD DEBOUNCE): a crossing must
 //     last `guard_debounce` before it cuts the tone. A blink is a long enough
-//     excursion: its 4-7 Hz content trips the theta mute (see EYE-MOVEMENT
-//     GUARD).
+//     excursion: its 4-7 Hz content would trip the theta mute, and until
+//     1.2.0 it did. Since 1.3.0 THE THETA MUTE STANDS DOWN WHILE THE EYE
+//     GUARD IS UP (see EYE-MOVEMENT GUARD).
 //     Why the change: until 1.1.0 theta was a `flag()` that paused credit,
 //     and measured in a live session it did nothing - tone audible 80% with it
 //     on against 84% off, reward held 64% against 58% - because this
@@ -109,7 +118,9 @@
 //     stays.)
 //   - The 8-12 Hz shoulder is still a `kind = "artifact"` inhibit with
 //     `action = flag()`: it pauses credit WITHOUT taking the tone away.
-//   - The eye-movement guard (below) is also an artifact `flag()`.
+//   - The eye-movement guard (below) is an artifact `hold` since 1.3.0: it
+//     pauses credit and keeps the tone where it was. Muscle and high-beta
+//     mutes win over it; the theta mute stands down for it.
 //   Why theta and the shoulder are not terms inside the reward conjunction is
 //   in `smr_spindle.refrain`'s header and the design doc. Silent time was
 //   34.3% of the session at every threshold and de-bounce setting measured
@@ -323,6 +334,17 @@
 //     session: 0% at every setting; the blink train is one 100 uV / 0.3 s
 //     blink every 3 s for a minute, synthetic, and never trips it.)
 //
+//   HEAVY BLINKING CAN TRIP IT, AND THE EYE GUARD DOES NOT PREVENT THAT. The
+//   30 s average takes in each blink's 4-7 Hz content. Synthetic, realistic
+//   slow-activity floor, guard on, a minute of blinks (3 seeds, Rust,
+//   2026-12-02, not pinned): one 100 uV blink every 3 s peaks at 0.90 of the
+//   limit and never cuts; every 2 s, 1.01 and the tone is cut 4% of the time
+//   (the same at 1.2.0); one 200 uV blink every 2 s, 1.45 and 79%. Standing
+//   this guard down while the eye guard is up, as the theta guard does, was
+//   tried and does not solve it (2% and 32%): the average is still over its
+//   limit between blinks. So this guard is left as it was. Leave it off for a
+//   trainee who blinks heavily, or raise `drowsy_margin`.
+//
 //   What it catches and misses: the live rise was about +40% over the warm-up
 //   (theta 5.0 -> 7.2 uV), which sits right at a 1.4 margin - it is on in only
 //   a third of that stretch. A larger, longer rise is caught within about one
@@ -412,39 +434,146 @@
 //   (tested at 250 Hz only).
 //
 // EYE-MOVEMENT GUARD (`derive "eye_level"`, `inhibit "eye"`, controls
-//   `eye_guard` and `eye_guard_uv`) - the same self-contained block as
-//   `theta_down.refrain`, same metric, controls and defaults
-//   (tests/test_smr_consolidated.py checks they resolve identically). Its
-//   header has the measured values, including on two real recordings, and the
-//   reasoning; in short: a 1.3-4 Hz rectified, 200 ms-smoothed amplitude
-//   against a limit RELATIVE to the warm-up (its median of that amplitude x
-//   `eye_guard_margin`, 2.0; it replaced a fixed 11 uV limit that a live
-//   session sat on), marking blink samples unobservable so the reward's streak
-//   freezes. It uses `flag()`, NOT this file's artifact
-//   rule of muting, because a blink barely reaches the SMR band. Measured on
-//   both backends at 1.1.0: a 100 uV, 0.3 s blink moved `smr_envelope` by at
-//   most +0.15 / -0.33 uV on ~8 uV and the tone by at most +0.011 / -0.025 - it
-//   does not swell the tone, so the eye guard has nothing to silence. At 1.2.0
-//   a blink DOES silence the tone, but through the theta guard: its 4-7 Hz
-//   content lifts the theta envelope far over its limit, and on both backends a
-//   100 uV, 0.3 s blink silences the tone from 408 to 888 ms after onset (its
-//   theta level crosses the held limit from 312 ms; the 100 ms guard debounce,
-//   then the theta mute plus its 200 ms release), while the reward loses 0 s.
-//   That is consistent with this file's rule that artifact silences everything
-//   (tested). WHAT THE EYE GUARD ADDS HERE IS
-//   LITTLE. It marks blink samples unobservable, which freezes the reward's
-//   streak - but the reward is a 4 ms de-bounce with no tolerance and SMR
-//   barely moves on a blink, so there is little at stake. Measured on both
-//   backends (tested): with SMR steady above threshold, `reward.event.holds`
-//   through a 100 uV blink is identical sample for sample with the guard on and
-//   off; with SMR sitting on its threshold and the reward chattering, the guard
-//   holds `holds` at its pre-blink value and so differs on 116 ms of a 2 s
-//   window, with one reward onset fewer. It is here so the block is
-//   the same in every protocol that carries it, and it starts to matter if this
-//   file ever gets a duration criterion. It cannot tell a blink from genuine
-//   large slow (delta) activity above the limit, and misses blinks under it.
-//   NOT USABLE AT FRONTAL
-// SITES AS IT STANDS (measured live). `theta_down` was
+//   `eye_guard`, `eye_guard_margin`, `eye_guard_uv`, `eye_guard_floor_uv` and
+//   `eye_guard_max`). The detector and its limit are `theta_down.refrain`'s -
+//   same derives, same two limit thresholds, same three limit controls and
+//   defaults (tests/test_smr_consolidated.py checks they resolve identically)
+//   - and its header has the measured values behind them, including on two
+//   real recordings: a 1.3-4 Hz rectified, 200 ms-smoothed amplitude against
+//   the larger of a limit RELATIVE to the warm-up (its median x
+//   `eye_guard_margin`, 2.0) and an absolute floor (`eye_guard_floor_uv`, 7
+//   uV). `kind = "artifact"`: blink samples are unobservable, so the reward's
+//   streak freezes. What follows is what this file does with it since 1.3.0.
+//   All figures: synthetic, a 0.3 s sin^2 blink, 250 Hz, block time, Rust
+//   unless a test is named, 2026-12-02; "realistic floor" is 1.3-4 Hz noise at
+//   8 uV rms, as both real recordings showed, 20 noise seeds.
+//
+//   1. THE GUARD HOLDS THE TONE (`action = hold(release: 200 ms)`, Refrain
+//      0.29; it was `flag()`): while it is up, and for 200 ms after, the tone
+//      repeats the value it had at the last sample with no mute or hold gate
+//      up. Same action and release as `theta_down`.
+//   2. THE THETA MUTE STANDS DOWN WHILE THE GUARD IS UP. A blink's own 4-7 Hz
+//      content lifts the theta envelope far over the theta limit, and a mute
+//      wins over a hold: at 1.2.0 a 100 uV blink silenced the tone from 408
+//      to 892 ms after onset (616 ms of silence at 200 uV). The theta mute's
+//      condition is now "theta over its limit AND the eye guard not up". No
+//      tail was needed: the eye guard is up before the blink's theta crosses
+//      its limit (typically 130-160 ms after onset, 284 ms at the latest,
+//      against 312 ms) and still up when it falls back.
+//   3. ONE EYE EVENT IS CAPPED AT `eye_guard_max` (2 s). After the slow level
+//      has been over its limit that long (dips of up to 300 ms forgiven), the
+//      guard lets go - hold and stand-down both - until the level has been
+//      under the limit for more than 300 ms. See WHAT THE CAP IS FOR.
+//
+//   WHAT THE TRAINEE HEARS THROUGH A BLINK, before (1.2.0) and now:
+//
+//                              1.2.0                      1.3.0
+//     tests' steady signal (pinned, both backends)
+//       100 uV  tone           cut to 0 for 484 ms        within 0.008 of its level
+//       200 uV  tone           cut to 0 for 616 ms        within 0.008
+//       held                   -                          160-1264 ms / 128-1452 ms
+//     realistic floor, 20 seeds (not pinned)
+//       100 uV  blink cuts the tone in   12 of 20 runs    0 of 20
+//               silence, median / worst  318 / 484 ms     0 / 0 ms
+//       200 uV  blink cuts the tone in   19 of 20 runs    0 of 20
+//               silence, median / worst  542 / 616 ms     0 / 0 ms
+//        50 uV  blink cuts the tone in   0 of 20          0 of 20
+//       blink-caused change in the tone that is played (median / worst):
+//               100 uV 0.024 / 0.033, 200 uV 0.051 / 0.070 at 1.2.0;
+//               100 uV 0.004 / 0.021, 200 uV 0.003 / 0.006 now
+//       tone held per blink, median / worst: 50 uV 0.59 / 0.98 s,
+//               100 uV 0.99 / 1.48 s, 200 uV 1.23 / 1.55 s
+//
+//   WHAT IT COSTS: TIME WITH THE TONE NOT FOLLOWING SMR. While held the tone
+//   tells the trainee nothing. Realistic floor, a minute each (3 seeds):
+//
+//                                    1.2.0 silent   1.3.0 silent   1.3.0 held
+//     no blinks                      0.0%           0.0%           4.6%
+//     one 100 uV blink every 3 s     8.9%           0.0%           37.5%
+//     one 100 uV blink every 2 s     16.9%          0.0%           51.8%
+//     one 200 uV blink every 2 s     -              0.0%           65.3%
+//
+//   So a blink trades about half a second of silence for about a second of
+//   a tone standing still; the tone is "not following SMR" for longer than
+//   before, but it does not cut out. A 50 uV blink, which never cut the tone,
+//   now holds it for 0.6 s.
+//
+//   A REAL THETA RISE STILL MUTES. Ten seconds of raised 5.5 Hz theta after a
+//   3 uV warm-up, share of the time the theta mute is on / the tone is silent
+//   (4 seeds on the realistic floor; the 20 uV row is pinned loosely on both
+//   backends, on the bare signal and the realistic floor):
+//
+//     raised to                      1.2.0               1.3.0
+//     6 uV                           0.9 / 3.1%          0.9 / 3.1%
+//     9 uV                           4.0 / 12.3%         3.9 / 12.2%
+//     12 uV                          19.6 / 41.1%        19.3 / 40.8%
+//     20 uV                          97.4 / 99.9%        91.2 / 98.6%
+//     30 uV                          100 / 100%          85.1 / 96.2%
+//
+//   At 20-30 uV theta's own leak into 1.3-4 Hz starts tripping the eye guard
+//   (3-8% of the time), and for those moments the tone is held instead of
+//   cut; it is still not rewarding. On the bare test signal and at a 2 uV rms
+//   slow floor the two versions are identical up to 20 uV (the 7 uV floor
+//   keeps the eye guard down); at 30 uV on the 2 uV floor the mute is on 72%
+//   and the tone silent 97%.
+//
+//   WHAT THE CAP IS FOR, AND THE WORST CASE THAT REMAINS. If the slow level
+//   stays over the eye limit - slow activity that steps up after the warm-up
+//   and stays, a shifted contact, a frontal site - an uncapped guard would
+//   hold the tone almost continuously AND keep the theta mute switched off.
+//   Measured with slow activity stepped up after the warm-up for a minute (3
+//   seeds), tone held / theta mute on (the theta mute at 1.2.0, for
+//   reference: 22% at x3, 52% at x5):
+//
+//     cap           none         1 s          1.5 s        2 s          3 s
+//     slow x3       91 / 1%      22 / 19%     30 / 17%     37 / 16%     48 / 12%
+//     slow x5       99 / 0%       5 / 49%      7 / 48%     10 / 47%     14 / 45%
+//
+//   and with blinks of 100, 200 and 300 uV on the realistic floor (10 seeds
+//   each) the longest hold was 1.56, 1.64 and 1.70 s uncapped: a 1 s cap ends
+//   those holds early (at 1.2 s, still with no silence), 1.5 s clips the
+//   300 uV one, 2 s touches none. 2 s is the smallest cap measured that
+//   leaves every blink whole. THE WORST CASE THAT REMAINS is a slow level that
+//   hovers about its limit, coming and going in stretches a little under 2 s:
+//   each stretch is a fresh event, so the tone can still be held a large
+//   share of the time - 37% at slow x3 above, and in principle more. A level
+//   that goes over and STAYS over costs one 2.2 s hold and then nothing
+//   (pinned: slow x5, held at most 25%, theta mute at least 30%, no hold
+//   longer than 2.2 s). The floor under the limit removes the other cause, a
+//   warm-up with almost no slow activity (see `theta_down`'s header): on the
+//   bare test signal theta raised to 20 uV leaves the eye guard down and the
+//   theta mute on 100% of the time (pinned), where without the floor the eye
+//   guard rose and the stand-down switched the theta mute off.
+//
+//   MUSCLE AND HIGH-BETA MUTES STILL WIN over the hold: either one during a
+//   hold silences the tone, and when it lets go with the hold still up the
+//   tone returns at its pre-hold value (tested, both backends). The
+//   drowsiness guard also still wins, and does not stand down (see DROWSINESS
+//   GUARD).
+//   SCORING is as before, with each pause 200 ms longer (the release is
+//   unobservable too). With SMR steady above threshold, `reward.event.holds`
+//   through a 100 uV blink is identical sample for sample with the guard on
+//   and off and to the `flag()` arrangement; with SMR sitting on its threshold
+//   and the reward chattering it differs from the `flag()` arrangement only
+//   inside holds (tested). Seeded thresholds do not change (tested).
+//   WHAT A HOST SEES. The engine's `held` tap is true while the tone is held;
+//   `muted` is not. A host that shows an artifact indicator from `muted`
+//   alone shows nothing during a blink. Two new threshold taps
+//   (`threshold/eye_guard_t`, `threshold/eye_floor_t`), and `inhibit/theta`
+//   is now false during a blink.
+//   `eye_guard = "off"` is the file without any of this: no hold, no
+//   stand-down, the plain debounced theta mute (tested sample for sample).
+//   It cannot tell a blink from genuine large slow (delta) activity above the
+//   limit - both hold the tone and stand the theta mute down, for up to 2 s
+//   at a time - and misses blinks under it.
+//   NOT USABLE AT FRONTAL SITES - AND SINCE 1.3.0 A FRONTAL PLACEMENT FREEZES
+//     THE TONE INSTEAD OF ONLY PAUSING CREDIT. Nothing in this file checks
+//     the site or stops a frontal placement. Near the eyes the slow level is
+//     over its limit most of the time; the cap keeps any one hold to 2.2 s,
+//     but a level that comes and goes still leaves the tone standing still
+//     for a large share of the session (not run; inferred from the on-time
+//     below and the x3 row above). This file is for sensorimotor sites (Cz,
+//     C3, C4). Measured live: `theta_down` was
 //     run live with the electrode at a frontal midline site (Fz), eyes open,
 //     with the earlier 0.5-4 Hz detector. Over the warm-up and first two
 //     minutes: 1-3 Hz activity 15-45 uV (under 10 uV at Cz on the same
@@ -453,12 +582,16 @@
 //     the tone separated low from high real theta only weakly (0.44 vs 0.33;
 //     at Cz 0.76 vs 0.22); the warm-up-seeded threshold landed at 7.7 uV
 //     because eye activity inflated the warm-up; and the eye guard was on
-//     91-100% of the time. At frontal sites with eyes open the theta envelope
-//     is dominated by eye activity, which a flag-only guard cannot keep out of
-//     the tone, whatever its limit. A future template must make the guard
-//     (and more) site-dependent; this file does not.
+//     91-100% of the time. A future template must make the guard (and more)
+//     site-dependent; this file does not.
 //
 // CHANGES
+//   1.3.0 - eye-movement guard: `flag()` (pause credit only) ->
+//     `hold(release: 200 ms)`; the theta mute stands down while the eye guard
+//     is up, so a blink no longer cuts the tone (it holds it, about 1 s per
+//     blink); an absolute floor under the eye limit (`eye_guard_floor_uv`, 7
+//     uV) and a cap on one eye event (`eye_guard_max`, 2 s). Needs Refrain
+//     0.29. Nothing else changed.
 //   1.2.0 - theta guard: `flag()` (pause credit) -> `mute(release: 200 ms)`;
 //     in adaptive guard style `theta_inhibit_rate` 80 -> 95, so it cuts the
 //     top ~5% of the trainee's own recent theta (in the default held style
@@ -480,11 +613,11 @@
 protocol "smr_consolidated" {
 
   meta {
-    version           = "1.2.0"
+    version           = "1.3.0"
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds"
     title             = "SMR training - continuous feedback"
-    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away."
+    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions silence it too; a blink holds the tone where it was; the 8-12 Hz band pauses credit without taking it away."
     family            = "smr"
     threshold_style   = "selectable"
     status            = "draft"
@@ -509,7 +642,8 @@ protocol "smr_consolidated" {
       "hbeta_guard_uv", "theta_guard_uv", "emg_guard_uv",
       "guard_debounce",
       "drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv",
-      "eye_guard", "eye_guard_margin", "eye_guard_uv",
+      "eye_guard", "eye_guard_margin", "eye_guard_uv", "eye_guard_floor_uv",
+      "eye_guard_max",
       "smr_threshold_uv",
     ]
   }
@@ -655,11 +789,9 @@ protocol "smr_consolidated" {
                ? absolute(value: theta_guard_uv)
                : percentile(target_pct: theta_inhibit_rate, window: 2 min)
   }
-  inhibit "theta" {
-    metric    = hold_for(condition: above("theta_guard_level", "theta_guard_t"), duration: guard_debounce)
-    threshold = absolute(value: 0.5)
-    action    = mute(release: 200 ms)
-  }
+  // `inhibit "theta"` itself is declared further down, after the eye-movement
+  // guard: it stands down while that guard is up, and the resolver only
+  // resolves names declared earlier in the file.
 
   // Drowsiness guard (see DROWSINESS GUARD in the header): a held limit on
   // the SLOW theta trend. Blinks lift theta for half a second; a sustained
@@ -709,8 +841,9 @@ protocol "smr_consolidated" {
     kind      = "artifact"
   }
 
-  // --- Eye-movement guard (self-contained: this derive, this inhibit and the
-  // `eye_guard` / `eye_guard_uv` controls; see the header) ---
+  // --- Eye-movement guard (these derives and thresholds, this inhibit and the
+  // `eye_guard*` controls; see the header). The detector and its limit are
+  // `theta_down`'s; the cap on one event is this file's. ---
   // Slow-wave amplitude in uV: band-limit to 1.3-4 Hz (above slow contact
   // wobble), rectify, then a 200 ms exponential average - fast to rise on a
   // blink, slow enough to outlast the tail it leaves in the theta envelope.
@@ -730,15 +863,63 @@ protocol "smr_consolidated" {
     formula = "eye_level" / eye_guard_margin
   }
 
-  // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
-  // and `flag()` leaves the tone alone (the header says why not `mute` or
-  // `freeze`). On/off folded inside the `value` argument the way
-  // `artifact_guard` folds its own.
+  // THE LIMIT IS THE LARGER OF TWO: the relative one (warm-up median x
+  // margin) and an absolute floor, `eye_guard_floor_uv`. The engine has no
+  // `max`, so the guard asks for both instead - "level / margin over the
+  // median" AND "level over the floor" - which is the same thing. Each limit
+  // is a declared threshold so the conditions can name it. On/off is folded
+  // into the relative one's `value` the way `artifact_guard` folds its own.
+  threshold "eye_guard_t" {
+    signal = "eye_guard_level"
+    type   = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+  }
+  threshold "eye_floor_t" {
+    signal = "eye_level"
+    type   = absolute(value: eye_guard_floor_uv)
+  }
+
+  // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak,
+  // and `hold` keeps the tone at the value it had before the guard rose, for
+  // as long as the guard is up plus the 200 ms release.
+  // ONE EVENT IS CAPPED AT `eye_guard_max` (third condition): once the level
+  // has been over its limit for that long, give or take dips of up to 300 ms,
+  // this is no longer a blink, and the guard lets go until the level has
+  // been back under the limit for more than 300 ms. There is no `not`, so
+  // "has not lasted that long yet" is written `below((<lasted> ? 1 : 0), 0.5)`.
+  // `absolute(value: 0.5)` reads the conditions' true/false.
   inhibit "eye" {
-    metric    = linear("eye_guard_level", midpoint: 0 uV, slope: 1)
-    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
-    action    = flag()
+    metric    = all_of([
+                  above("eye_guard_level", "eye_guard_t"),
+                  above("eye_level", "eye_floor_t"),
+                  below((hold_for(condition: all_of([above("eye_guard_level", "eye_guard_t"), above("eye_level", "eye_floor_t")]), duration: eye_guard_max, tolerance: 300 ms) ? 1 : 0), 0.5),
+                ])
+    threshold = absolute(value: 0.5)
+    action    = hold(release: 200 ms)
     kind      = "artifact"
+  }
+
+  // The theta guard (its level and limit are declared above, with high-beta).
+  // IT STANDS DOWN WHILE THE EYE GUARD IS UP: a blink's own 4-7 Hz content
+  // lifts the theta envelope far over this limit, and a mute wins over a
+  // hold, so without this the blink would still cut the tone. The second
+  // condition is "the eye guard is not up", spelled out because there is no
+  // `not`: the level is under either limit, or the event has outlasted
+  // `eye_guard_max` (the same clock as in the eye guard, so the two agree
+  // sample for sample). The debounce then runs on the whole condition.
+  inhibit "theta" {
+    metric    = hold_for(
+                  condition: all_of([
+                    above("theta_guard_level", "theta_guard_t"),
+                    any_of([
+                      below("eye_guard_level", "eye_guard_t"),
+                      below("eye_level", "eye_floor_t"),
+                      hold_for(condition: all_of([above("eye_guard_level", "eye_guard_t"), above("eye_level", "eye_floor_t")]), duration: eye_guard_max, tolerance: 300 ms),
+                    ]),
+                  ]),
+                  duration: guard_debounce
+                )
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
   }
 
   reward {
@@ -1049,6 +1230,23 @@ protocol "smr_consolidated" {
       range        = (1.2, 6)
       label        = "Eye-movement limit (x warm-up median)"
       live_tunable = true
+    }
+    // The lowest the limit may be, whatever the warm-up measured (7 uV by
+    // measurement on `theta_down`, re-checked here). Live. 0 turns it off.
+    eye_guard_floor_uv = voltage {
+      default      = 7 uV
+      range        = (0 uV, 50 uV)
+      label        = "Eye-movement limit, lowest allowed"
+      live_tunable = true
+    }
+    // The longest one eye event may hold the tone and stand the theta guard
+    // down. Resolve-time only, like `guard_debounce`. The range stays above
+    // the 300 ms dip tolerance written into the guard.
+    eye_guard_max = duration {
+      default      = 2 s
+      range        = (1 s, 10 s)
+      label        = "Eye-movement hold, longest"
+      live_tunable = false
     }
     // The warm-up median of `eye_level`, seeded and held; live-tunable. The
     // default applies only if seeding is bypassed.

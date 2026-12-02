@@ -558,23 +558,28 @@ def flag_copy(path: Path) -> str:
 
 
 def hold_blink(path: Path, backend: str, *, src: str | None = None,
-               muscle: bool = False) -> dict:
-    """A 100 uV, 0.3 s blink at BLINK_AT on the steady test signal, read sample by sample.
+               muscle: bool = False, hbeta: bool = False, blink_uv: float = 100.0,
+               settings: dict | None = None) -> dict:
+    """A 0.3 s blink (100 uV unless given) at BLINK_AT on the steady test signal, read sample by sample.
 
     `muscle` adds a 0.2 s, 5 uV burst at 75 Hz from MUSCLE_AT with the
     muscle guard on; otherwise that guard is off, as in every other blink
-    test.
+    test. `hbeta` adds a 0.3 s, 10 uV burst at 25 Hz from MUSCLE_AT.
     """
     x = _signal([WARMUP, HOLD_RUN])
     n = int(0.3 * FS)
     at = int(BLINK_AT * FS)
-    x[at: at + n] += 100.0 * np.sin(np.pi * np.arange(n) / n) ** 2
+    x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
+    t = np.arange(len(x)) / FS
     if muscle:
-        t = np.arange(len(x)) / FS
         m = (t >= MUSCLE_AT) & (t < MUSCLE_AT + 0.2)
         x[m] += 5.0 * np.hanning(m.sum()) * np.sin(2 * np.pi * 75.0 * t[m])
+    if hbeta:
+        m = (t >= MUSCLE_AT) & (t < MUSCLE_AT + 0.3)
+        x[m] += 10.0 * np.hanning(m.sum()) * np.sin(2 * np.pi * 25.0 * t[m])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
-    ir = resolve(ast, BRAINBIT, bindings=None if muscle else {"artifact_guard": "off"})
+    ir = resolve(ast, BRAINBIT, bindings=None if muscle else {"artifact_guard": "off"},
+                 settings=settings)
     s = _run(ir, x, backend, fine=BLINK_WINDOW)
     assert s["_state"][int(BLINK_AT * FS)] == "run"
     return s
@@ -589,7 +594,8 @@ def _held_value(s: dict) -> float:
 
 
 def assert_a_blink_does_not_move_the_tone(backend: str, path: Path, *, flag_moves: float,
-                                          within: float = 0.03) -> None:
+                                          within: float = 0.03,
+                                          blink_uv: float = 100.0) -> None:
     """Through a blink and for 1.5 s after it the audible tone stays where it was.
 
     Wherever the tone is not silenced by a mute it is `within` its pre-blink
@@ -600,7 +606,7 @@ def assert_a_blink_does_not_move_the_tone(backend: str, path: Path, *, flag_move
     Once the hold lets go the tone is the `flag()` copy's, sample for sample:
     it follows the signal again, from the same engine state.
     """
-    s = hold_blink(path, backend)
+    s = hold_blink(path, backend, blink_uv=blink_uv)
     at = int(BLINK_AT * FS)
     pre = float(s["output/audio_gain"][at - 1])
     w = _after_onset(s, 1.8)
@@ -609,7 +615,7 @@ def assert_a_blink_does_not_move_the_tone(backend: str, path: Path, *, flag_move
     assert np.abs(w["output/audio_gain"][audible] - pre).max() <= within
     held = w["held"] > 0.5
     assert (w["output/audio_gain"][held & audible] == _held_value(s)).all()
-    f = hold_blink(path, backend, src=flag_copy(path))
+    f = hold_blink(path, backend, src=flag_copy(path), blink_uv=blink_uv)
     wf = _after_onset(f, 1.8)
     assert np.abs(wf["output/audio_gain"][audible] - pre).max() >= flag_moves
     # Released within 2 s of the blink's start (measured 1.26 s on this
@@ -642,7 +648,8 @@ def assert_held_is_up_through_a_blink_and_muted_is_not(backend: str, path: Path)
     assert extra == int(0.2 * FS), extra
 
 
-def assert_a_muscle_mute_during_a_hold_still_silences(backend: str, path: Path) -> None:
+def assert_a_muscle_mute_during_a_hold_still_silences(backend: str, path: Path,
+                                                      guard: str = "emg") -> None:
     """Zero wins: a muscle mute inside the hold cuts the tone, then the hold resumes.
 
     The 75 Hz burst starts 0.1 s after the blink, so its mute falls inside
@@ -650,12 +657,13 @@ def assert_a_muscle_mute_during_a_hold_still_silences(backend: str, path: Path) 
     284-1092 ms). While the muscle mute and the hold are both up the tone is 0
     and `muted` is true; when the mute lets go with the hold still up, the
     tone comes back at the value from before the hold, not at the mute's zero.
+    `guard = "hbeta"` does the same with a 25 Hz burst and the high-beta mute.
     """
-    s = hold_blink(path, backend, muscle=True)
+    s = hold_blink(path, backend, muscle=guard == "emg", hbeta=guard == "hbeta")
     want = _held_value(s)
     assert want > 0.1, want
     w = _after_onset(s, 2.5)
-    held, emg, muted = w["held"] > 0.5, w["inhibit/emg"] > 0.5, w["muted"] > 0.5
+    held, emg, muted = w["held"] > 0.5, w[f"inhibit/{guard}"] > 0.5, w["muted"] > 0.5
     both = held & emg
     assert both.sum() >= int(0.1 * FS), both.sum()
     assert (w["output/audio_gain"][both] == 0).all()

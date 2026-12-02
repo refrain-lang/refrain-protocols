@@ -146,10 +146,12 @@ KNOWN_GAPS = {
     # reason, "control kind 'duration' not renderable", for both files. Not
     # re-derived one reason at a time the way the list above was — the shapes
     # are identical by construction, and reason (1) is reached first either way.
-    # Since 1.2.0 it also carries the eye-movement guard, a `flag()` artifact
-    # inhibit the editor does not render ("artifact inhibit action is flag,
-    # not mute", measured on theta_down's identical block) - one more reason,
-    # behind the ones above.
+    # Since 1.2.0 it also carries the eye-movement guard, an artifact inhibit
+    # the editor does not render: a `flag()` then ("artifact inhibit action is
+    # flag, not mute", measured on theta_down's then-identical block), since
+    # 1.3.0 a `hold` on a compound condition, with the theta mute's condition
+    # compound too (refrain 0.29 reports a hold as out of subset; the reason
+    # text was not re-measured) - more reasons, behind the ones above.
     "smr_consolidated.refrain",
     #
     # `smr_burst` is `smr_consolidated` plus a chime, so it inherits the same

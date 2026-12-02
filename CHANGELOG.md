@@ -111,14 +111,46 @@
   - **Not at frontal sites.** Near the eyes the guard was measured on 91-100%
     of the time; with a hold that means a tone frozen for nearly the whole
     session. Nothing in the file prevents a frontal placement. Use Cz.
-  - **`smr_consolidated` and `smr_consolidated_weighted` keep `flag()`.**
-    There a large blink is silenced by the theta mute, and a mute wins over a
-    hold, so a hold would add time with the tone standing still and nothing
-    that can be heard.
-- **Engine requirement.** `theta_down` needs Refrain 0.29 or later: the eye
-  guard's `hold` compiles to IR-JSON 0.9, which a 0.28 engine refuses at
-  load. `smr_consolidated` and `smr_consolidated_weighted` need Refrain 0.28
-  or later (session `repeat` blocks; the weighted envelope also needs 0.27).
+- **`smr_consolidated` 1.2.0 -> 1.3.0 and `smr_consolidated_weighted` 1.0.0
+  -> 1.1.0: a blink no longer cuts the tone.** Until now every large blink
+  silenced the tone for about half a second, through the theta guard (a
+  blink carries real 4-7 Hz content). Three changes, the same in both files;
+  all figures synthetic (a 0.3 s blink shape, 2026-12-02), no recording
+  replayed, and the real-recording tables in the header are 1.2.0's.
+  - **The eye guard holds the tone** (`flag()` -> `hold(release: 200 ms)`,
+    as in `theta_down`), with `theta_down`'s 7 uV floor under its limit
+    (`eye_guard_floor_uv`).
+  - **The theta guard stands down while the eye guard is up**: its condition
+    is now "theta over its limit and the eye guard not up".
+  - **One eye event is capped at 2 s** (`eye_guard_max`): after that the hold
+    and the stand-down both let go until the slow level has dropped back.
+  - **What is heard.** A 100 uV blink: 484 ms of silence before, none now, on
+    the tests' steady signal (tested, both backends); on a realistic
+    slow-activity floor the tone was cut in 12 of 20 runs before and in none
+    now (200 uV: 19 of 20 and none). The tone is held about 1.0 s per 100 uV
+    blink instead. One blink every 3 s: tone silent 8.9% of the time before;
+    now silent 0% and held 37.5%. No blinks: held 4.6%.
+  - **In the weighted file the held tone sits a little off** its pre-blink
+    level (0.04 at 100 uV, 0.09 at 200 uV): its fast SMR reading moves before
+    the eye guard rises.
+  - **A real theta rise still cuts the tone:** silent 41% of the time at 4x
+    the warm-up level before and after, 99.9% -> 98.6% at about 7x, 100% ->
+    96% at 10x.
+  - **What the cap is for.** Slow activity that goes over the eye limit and
+    stays would otherwise freeze the tone and switch the theta guard off for
+    as long as it lasted (99% of a minute in a synthetic test; 10% with the
+    cap). Still open: slow activity that hovers around the limit starts a
+    fresh event each time (one test: tone held 37% of the time).
+  - **Not at frontal sites.** A frontal placement used to pause credit for
+    most of the session; it now leaves the tone standing still for a large
+    part of it. Nothing in the files prevents it.
+  - **Hosts:** read the `held` tap; `muted` stays false during a hold.
+    `inhibit/theta` is now false during a blink. New taps
+    `threshold/eye_guard_t` and `threshold/eye_floor_t`.
+  - `eye_guard = "off"` gives the 1.2.0 behaviour back (tested).
+- **Engine requirement.** `theta_down`, `smr_consolidated` and
+  `smr_consolidated_weighted` need Refrain 0.29 or later: the eye guard's
+  `hold` compiles to IR-JSON 0.9, which a 0.28 engine refuses at load.
 - **Engine pin v0.28.0 → v0.29.0** (CI and `pyproject.toml`). Load-bearing:
   `action = hold(release: ...)` is new in 0.29. 0.29 also refuses a setting
   or binding the protocol never reads; nothing in this library relied on one.
