@@ -130,8 +130,79 @@
 // recording 5, off / on at 4x: quiet part muted 0.3% / 1.7%, 0.7 / 2.0 mutes a
 // minute; paused part muted 90% / 94%, 10.9 / 5.4 mutes a minute.
 //
+// DROWSINESS GUARD (`drowsy_guard`, ON by default; `drowsy_window` 30 s,
+// `drowsy_margin` 1.5, band 5-8 Hz; all under Advanced). Why: this file
+// rewards less 8-12 Hz activity and, without this guard, watches nothing
+// slower. A rhythm that slows and a rise of slow activity often go with
+// drowsiness, so without a check the volume can be earned partly by getting
+// drowsy. What it does: the drowsiness guard of `smr_consolidated` (a 5-8 Hz
+// envelope through a 30 s exponential average, `theta_slow`, against the
+// warm-up median of that average x 1.5, held, debounced, `mute(release:
+// 200 ms)`), on by default here, on a different band. The limit is held in
+// both threshold styles; only the two trained bands follow the signal in the
+// adaptive style. It is deliberately the SLOW form only: at Fz blinks are
+// large and carry real 4-7 Hz activity, a fast theta mute or the eye guard
+// would cut the volume on nearly every one, and this file has neither.
+//   WHY 5-8 HZ, NOT 4-7 OR 4-8. A blink of 0.2-0.4 s puts most of its energy
+//   below 5 Hz, so starting the band at 5 Hz is what keeps blinks out; ending
+//   it at 8 Hz takes in an alpha rhythm that has slowed to 7-8 Hz, which a
+//   4-7 Hz band barely sees, and stays clear of the trained 8-12 Hz band.
+//   Measured on two quiet Fz recordings (synthetic additions; 30 s, 1.5x;
+//   share of the block the guard is on, or for a drift the delay from its
+//   start to the first mute and the share of its last 3 minutes muted):
+//
+//                                              4-7 Hz      4-8 Hz      5-8 Hz
+//     blink train 100 uV, every 2-4 s           0-1%          0%          0%
+//                 200 uV                       51-94%       9-84%        0-2%
+//                 300 uV                       95-96%      94-95%       18-78%
+//                 300 uV, also in the warm-up     0%          0%          0%
+//     alpha (9-11 Hz) rising by 5 uV              0%          0%          0%
+//     alpha peak sliding 9.2 -> 7.5 Hz          not seen    not seen  0-48%
+//     drowsy drift, 5-8 Hz to 1.7-1.9x        178-232 s   183-231 s   193-231 s
+//                                              98-100%     99-100%      100%
+//     the same with 150 uV blinks throughout    17-78%      49-94%     93-100%
+//
+//   (A drift here ramps over 4 minutes, starting 1 minute into the block: a
+//   rhythm sliding from 9.2 to 7.5 Hz while it grows, plus rising 4-7 Hz
+//   activity. The blinks start after the warm-up unless stated, the hardest
+//   case. Also tried and rejected: averaging a root of the envelope, so that a
+//   rare spike counts for less - the average starts from zero in the warm-up
+//   and the root magnifies that, so the limit came out far too low; and a
+//   45 s window, which was on up to 33% of a real block and let more blinks
+//   through.)
+//   WHY 30 S AND 1.5X. On the real recordings, three Fz sessions on a
+//   second, low-noise amplifier and two Cz sessions on a headband, replayed through the
+//   recorder's input filters: on 0% of every quiet stretch (the first three
+//   block minutes of each). Over whole blocks it was on 0-7.5%, and the
+//   part of that the 20-30 Hz mute was not already cutting was 0-0.4%, except
+//   in one session where it was 4.1%, all in a large artifact near the end of
+//   the recording. At 1.4x the same blocks gave up to 24.5% and 4.5%; at 1.6x
+//   the 300 uV blink train fell to 2-25% but a drift to 1.4-1.6x was caught
+//   only 0-63% of its last 3 minutes. A 20 s window was quicker by 0-40 s and
+//   let more blinks through.
+//   WHAT IT CATCHES. A sustained rise in 5-8 Hz to about 1.7x the warm-up or
+//   more: muted for the whole of the last 3 minutes of the drifts above, the
+//   first mute 2.5-4 minutes after a 4-minute ramp began. A sudden sustained
+//   rise of 2.5x mutes within about half a minute (tested). Rises of 1.4-1.6x
+//   are caught part of the time, rises under 1.3x not at all.
+//   WHAT IT MISSES OR GETS WRONG. Blinks of about 300 uV every 2-4 s that
+//   start only after the warm-up add as much 5-8 Hz activity as a 1.5-fold
+//   rise and trip it (tested; on 18-78% of the time); the same blinks in the
+//   warm-up do not. A session whose warm-up was already drowsy sets the limit
+//   too high and the guard is blind. It does not catch a rhythm that slows
+//   without growing: the alpha slide seen in one client session (peak 9.2 ->
+//   7.5 Hz with 8-12 Hz falling) left the guard's level at most 0.70 of its
+//   limit. A large early transient in the warm-up loosens the limit, as in
+//   `smr_consolidated`. Muscle and electrode artifacts also raise 5-8 Hz; in
+//   the recordings measured the 20-30 Hz mute was already cutting those.
+//   COST. While it is on the volume is silent and the recorder's inhibit
+//   indicator reads "drowsy". `drowsy_guard = "off"` removes it; every output
+//   is then identical, sample for sample, to the file without the guard
+//   (checked on both engines, both threshold styles, chime on and off).
+//   `drowsy_margin` is live.
+//
 // SCORING AND THE CHIME. `reward.event` is for statistics: true while both
-// averaged bands are on the rewarded side of their thresholds and neither
+// averaged bands are on the rewarded side of their thresholds and no
 // guard's level is over its limit, with the sibling's timing (304 ms to
 // start, dips up to 300 ms forgiven). It held 39-52% of the block. Nothing
 // sounds on it by default. `chime = "on"` adds one chime each time that
@@ -147,7 +218,9 @@
 // "weighted"`, 13-15 Hz and 8-12 Hz declared at 256 ms (realised 296 and 256
 // ms), 20-30 Hz at 100 ms. Its header has their accuracy and cross-leak.
 //
-// MEASURED, default controls, thresholds held from the warm-up, on five
+// MEASURED (before the drowsiness guard was added; these five recordings
+// were not replayed again, so its effect on them is not in this table),
+// default controls, thresholds held from the warm-up, on five
 // single-channel recordings (250 Hz) replayed through the recorder's own
 // runner on the Rust engine: 0.5 Hz high-pass and 60 Hz notch as the recorder
 // applies them, 20 ms steps. Only the block counts. Recordings 1, 3 and 4 are
@@ -193,7 +266,7 @@ protocol "lowbeta_up_alpha_down_volume" {
     evidence          = "exploratory"
     description       = "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it"
     title             = "Low-beta up, alpha down"
-    summary           = "A volume that swells as 13-15 Hz rises above its threshold and 8-12 Hz falls below its own, and fades as either goes the other way. It can drive a tone or the level of the trainee's own music. Thresholds are set from a muted warm-up and held, or follow the signal. High 20-30 Hz activity silences it; a muscle guard is available and off by default."
+    summary           = "A volume that swells as 13-15 Hz rises above its threshold and 8-12 Hz falls below its own, and fades as either goes the other way. It can drive a tone or the level of the trainee's own music. Thresholds are set from a muted warm-up and held, or follow the signal. High 20-30 Hz activity silences it, and so does a sustained rise in slow (5-8 Hz) activity, a drowsiness guard that is on by default; a muscle guard is available and off by default."
     family            = "lowbeta_alpha"
     threshold_style   = "selectable"
     direction         = "composite"
@@ -214,6 +287,8 @@ protocol "lowbeta_up_alpha_down_volume" {
       "up_threshold_uv", "alpha_threshold_uv",
       "hbeta_guard_margin", "hbeta_guard_uv",
       "artifact_guard", "emg_guard_margin", "emg_guard_uv",
+      "drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv",
+      "theta_lo_hz", "theta_hi_hz",
       "guard_debounce",
       "chime",
     ]
@@ -331,6 +406,36 @@ protocol "lowbeta_up_alpha_down_volume" {
     action    = mute(release: 200 ms)
   }
 
+  // Drowsiness guard, ON by default (see DROWSINESS GUARD in the header):
+  // the slow form from `smr_consolidated`, unchanged but for its default and
+  // band. A theta envelope through a `drowsy_window` exponential average,
+  // against the warm-up median of that average x `drowsy_margin`, held in
+  // both threshold styles: a rolling limit would forgive exactly the
+  // sustained rise it is for. There is deliberately no fast theta mute and
+  // no eye guard: at Fz both fire on nearly every blink.
+  derive "theta_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (theta_lo_hz, theta_hi_hz), latency: 340 ms),
+    ]
+  }
+  derive "theta_slow" {
+    from = "theta_envelope"
+    pipeline = [ smooth(tau: drowsy_window) ]
+  }
+  derive "drowsy_guard_level" {
+    formula = "theta_slow" / drowsy_margin
+  }
+  threshold "drowsy_guard_t" {
+    signal = "drowsy_guard_level"
+    type   = absolute(value: drowsy_guard == "on" ? drowsy_guard_uv : 1000000000 uV)
+  }
+  inhibit "drowsy" {
+    metric    = hold_for(condition: above("drowsy_guard_level", "drowsy_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 200 ms)
+  }
+
   // Optional chime (`chime`, off by default). An event output cannot be
   // switched by a mode directly, so the chime has its own dwell with one
   // extra term that a mode can make impossible: "off" pins this limit where
@@ -343,7 +448,7 @@ protocol "lowbeta_up_alpha_down_volume" {
 
   reward {
     // For scoring only: true while both bands are on the rewarded side of
-    // their thresholds and neither guard's level is over its limit, with the
+    // their thresholds and no guard's level is over its limit, with the
     // gate sibling's timing. Nothing sounds on it unless `chime` is on.
     event = dwell(
       condition: all_of([
@@ -351,6 +456,7 @@ protocol "lowbeta_up_alpha_down_volume" {
         below("alpha_smooth",       "alpha_t"),
         below("hbeta_guard_level",  "hbeta_guard_t"),
         below("emg_guard_level",    "emg_guard_t"),
+        below("drowsy_guard_level", "drowsy_guard_t"),
       ]),
       duration: 304 ms,
       tolerance: 300 ms
@@ -371,6 +477,7 @@ protocol "lowbeta_up_alpha_down_volume" {
         below("alpha_smooth",       "alpha_t"),
         below("hbeta_guard_level",  "hbeta_guard_t"),
         below("emg_guard_level",    "emg_guard_t"),
+        below("drowsy_guard_level", "drowsy_guard_t"),
         above("up_smooth",          "chime_gate_t"),
       ]),
       duration: 304 ms,
@@ -504,6 +611,51 @@ protocol "lowbeta_up_alpha_down_volume" {
       live_tunable = true
       seed = percentile {
         from       = "emg_smooth"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+
+    // --- Drowsiness guard (on by default; see DROWSINESS GUARD in the header) ---
+    drowsy_guard = mode {
+      choices = ["off", "on"]
+      default = "on"
+      label   = "Drowsiness guard"
+    }
+    theta_lo_hz = frequency {
+      default      = 5 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Drowsiness band low edge"
+      live_tunable = false
+    }
+    theta_hi_hz = frequency {
+      default      = 8 Hz
+      range        = (1 Hz, 45 Hz)
+      label        = "Drowsiness band high edge"
+      live_tunable = false
+    }
+    // The averaging window of the slow trend. Resolve-time only.
+    drowsy_window = duration {
+      default      = 30 s
+      range        = (5 s, 60 s)
+      label        = "Drowsiness window"
+      live_tunable = false
+    }
+    // How far the slow trend must rise over its warm-up median. Live.
+    drowsy_margin = number {
+      default      = 1.5
+      range        = (1.1, 2.0)
+      label        = "Drowsiness limit (x warm-up level)"
+      live_tunable = true
+    }
+    // The warm-up median of the slow trend, seeded and held.
+    drowsy_guard_uv = voltage {
+      default      = 5.0 uV
+      range        = (0.5 uV, 60 uV)
+      label        = "Drowsiness base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "theta_slow"
         window     = 60 s
         target_pct = 50
       }

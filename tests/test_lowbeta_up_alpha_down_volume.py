@@ -64,7 +64,14 @@ RELEASE = int(0.200 * FS)      # samples the mute outlasts the excursion
 # Thresholds pinned for the rule tests, in microvolts. The 20-30 Hz limit is
 # the pinned base level times the default margin: 1.0 x 3 = 3 uV.
 UP_T, ALPHA_T, HBETA_BASE = 2.0, 6.0, 1.0
-PINS = {"up_threshold_uv": UP_T, "alpha_threshold_uv": ALPHA_T, "hbeta_guard_uv": HBETA_BASE}
+# The rule tests are about the volume, not the drowsiness guard (on by
+# default): its base level is pinned at the top of its range, a limit of
+# 90 uV that none of their signals reach. The guard's own tests below leave
+# it where the warm-up put it (`GUARD_PINS`).
+DROWSY_OUT_OF_REACH = 60.0
+GUARD_PINS = {"up_threshold_uv": UP_T, "alpha_threshold_uv": ALPHA_T, "hbeta_guard_uv": HBETA_BASE}
+PINS = {**GUARD_PINS, "drowsy_guard_uv": DROWSY_OUT_OF_REACH}
+DROWSY_BAND, DROWSY_WINDOW_S, DROWSY_MARGIN = (5.0, 8.0), 30.0, 1.5
 
 
 def _backends() -> list[str]:
@@ -238,7 +245,7 @@ def test_each_trained_band_is_averaged_twice_before_anything_reads_it():
 def test_one_output_is_always_bound_and_the_chime_is_the_only_other():
     ir = _json()
     assert set(ir["output"]) == {"audio_gain", "audio_chime"}
-    assert set(ir["inhibits"]) == {"hbeta", "emg"}
+    assert set(ir["inhibits"]) == {"hbeta", "emg", "drowsy"}
 
 
 def test_session_is_two_minutes_muted_one_twenty_minute_block_and_a_cooldown():
@@ -510,3 +517,172 @@ def test_the_chime_does_not_repeat_until_the_condition_has_been_false_for_a_seco
     assert len(onsets) == 3, onsets
     assert len(gaps) == 2 and gaps[0] < FS < gaps[1], gaps  # one under a second, one over
     assert [t for t, _ in events] == [onsets[0], onsets[2]], (events, onsets)
+
+
+# --------------------------------------------------------------------------
+# the drowsiness guard
+# --------------------------------------------------------------------------
+# A sustained rise of 5-8 Hz activity mutes the volume; blinks, which carry
+# most of their energy below 5 Hz, and a rise of alpha above 8 Hz do not.
+# Every signal here has steady 5-8 Hz activity at `SLOW_UV` in the warm-up,
+# so the guard's base level is set by the warm-up, as in a session.
+SLOW_UV = 3.0
+SLOW = (5.5, 7.5)   # inside the guard's band, clear of both its edges
+
+
+def _drowsy_warmup(seed=21):
+    return _warmup() + _band_noise(WARMUP_S, SLOW, SLOW_UV, seed)
+
+
+def _slow_block(levels, seed=22):
+    """Both trained bands on target, with 5-8 Hz noise at `levels`: a list of
+    (seconds, uV) stretches. The noise is one stream scaled stretch by stretch,
+    so only its amplitude steps."""
+    total = sum(d for d, _ in levels)
+    noise = _band_noise(total, SLOW, 1.0, seed)
+    scale = np.concatenate([np.full(int(d * FS), uv) for d, uv in levels])
+    return _signal(total, ON, seed=seed + 1) + noise * scale
+
+
+def _blinks(seconds, amp_uv, seed):
+    """One blink every 2-4 s: a 0.2-0.4 s raised-cosine pulse of 80-100% of `amp_uv`."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * FS)
+    x = np.zeros(n)
+    k = int(rng.uniform(0, 2) * FS)
+    while True:
+        w = int(rng.uniform(0.2, 0.4) * FS)
+        if k + w >= n:
+            return x
+        x[k: k + w] += amp_uv * rng.uniform(0.8, 1.0) * np.hanning(w)
+        k += int(rng.uniform(2, 4) * FS)
+
+
+def _fz_background(seconds, seed, slow_rms=4.5):
+    """Broadband 1/f noise (power falling as 1/f), scaled so 5-8 Hz carries
+    `slow_rms`: about what the warm-ups of three Fz sessions on a clinical
+    amplifier measured. Blinks are judged against this, not against a bare
+    band, because the rest of the spectrum is what they have to stand out from."""
+    n = int(seconds * FS)
+    spec = np.fft.rfft(np.random.default_rng(seed).standard_normal(n))
+    f = np.fft.rfftfreq(n, 1 / FS)
+    spec[1:] /= np.sqrt(f[1:])
+    spec[0] = 0
+    x = np.fft.irfft(spec, n)
+    y = sg.sosfilt(sg.butter(4, DROWSY_BAND, "band", fs=FS, output="sos"), x)[5 * FS:]
+    return x * slow_rms / y.std()
+
+
+def _drowsy_run(block, **kw):
+    kw.setdefault("pins", GUARD_PINS)
+    return _run(block, warm=kw.pop("warm", _drowsy_warmup()), **kw)
+
+
+def test_drowsiness_guard_defaults_on_5_to_8_hz_30_s_margin_1_5():
+    ir = _json()
+    mode = PATH.read_text().split("drowsy_guard = mode {", 1)[1].split("}", 1)[0]
+    assert 'default = "on"' in mode
+    assert ir["controls"]["drowsy_margin"]["default"]["value"] == DROWSY_MARGIN
+    args = _named(ir["derives"]["theta_envelope"]["expression"])
+    assert [e["default"] for e in args["band"]["elements"]] == list(DROWSY_BAND)
+    window, src = _smooth_chain(ir["derives"]["theta_slow"]["expression"])
+    assert (window, src) == ([DROWSY_WINDOW_S * 1000.0], "derive/theta_envelope")
+    # Held in both styles: the limit is the seeded base level, never a percentile.
+    for style in ("baseline", "adaptive"):
+        t = _json(bindings={"threshold_style": style})["thresholds"]["drowsy_guard_t"]
+        assert "percentile" not in str(t), style
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_drowsiness_guard_mutes_on_a_sustained_slow_rise_after_the_debounce_and_releases(backend):
+    # 60 s as in the warm-up, 150 s at 2.5 times that, then 150 s back.
+    s, start, _ = _drowsy_run(_slow_block([(60, SLOW_UV), (150, 2.5 * SLOW_UV), (150, SLOW_UV)]),
+                              backend=backend)
+    over = (s["drowsy_guard_level"] > s["drowsy_guard_t"])[start:]
+    silent = (s["output/audio_gain"] == 0.0)[start:]
+    assert not over[: 60 * FS].any() and not silent[: 60 * FS].any()
+    excursions, mutes = _runs(over), _runs(silent)
+    assert len(excursions) == 1 and len(mutes) == 1, (excursions, mutes)
+    (a, n), (ma, mn) = excursions[0], mutes[0]
+    # The 30 s average crosses 1.5 times its warm-up level about 30 s x ln(2.5/1)
+    # = 27 s after the rise; allow for the noise in both.
+    assert 5 * FS < a - 60 * FS < 45 * FS, a / FS
+    # Then the debounce, then the release, exactly as for the other guards.
+    assert ma == a + DEBOUNCE - 1, (a, ma)
+    assert ma + mn == a + n + RELEASE, (a, n, ma, mn)
+    # It holds the volume off for the rest of the raised stretch and lets go
+    # within a minute of the fall (about 30 s x ln(1.5/0.5) = 33 s).
+    assert ma + mn > 210 * FS
+    assert ma + mn < 270 * FS
+
+
+def _blink_on_time(amp_uv, *, in_warmup, backend="rust"):
+    warm = _warmup() + _fz_background(WARMUP_S, 51)
+    if in_warmup:
+        warm = warm + _blinks(WARMUP_S, amp_uv, 52)
+    block = _signal(180.0, ON, seed=53) + _fz_background(180.0, 54) + _blinks(180.0, amp_uv, 55)
+    s, start, _ = _run(block, warm=warm, backend=backend, pins=GUARD_PINS)
+    return float((s["drowsy_guard_level"] > s["drowsy_guard_t"])[start:].mean())
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_blink_trains_do_not_trip_the_drowsiness_guard(backend):
+    # One blink every 2-4 s. Up to 200 uV it never trips, even when the blinks
+    # start only after the warm-up and so are measured against a warm-up that
+    # had none; up to 300 uV when the warm-up had them too, as it does for a
+    # person who blinks that much.
+    for amp_uv in (100.0, 200.0):
+        assert _blink_on_time(amp_uv, in_warmup=False, backend=backend) == 0.0, amp_uv
+    for amp_uv in (100.0, 200.0, 300.0):
+        assert _blink_on_time(amp_uv, in_warmup=True, backend=backend) == 0.0, amp_uv
+
+
+def test_known_limit_a_300_uv_blink_train_that_starts_after_the_warm_up_trips_it():
+    # Pinned so a change that moves it is seen. 300 uV blinks every 2-4 s add
+    # about as much 5-8 Hz activity as a 1.5-fold rise, and nothing in the
+    # language can tell them apart by band alone. The guide says so.
+    assert _blink_on_time(300.0, in_warmup=False) > 0.2
+
+
+def test_a_rise_of_alpha_does_not_trip_the_drowsiness_guard():
+    # 9-11 Hz going from nothing to 8 uV over two minutes: the volume falls, as
+    # the rule says, but the drowsiness guard does not cut it.
+    n = 240 * FS
+    ramp = np.clip(np.arange(n) / (120 * FS), 0, 1)
+    block = _slow_block([(240, SLOW_UV)]) + ramp * _band_noise(240, (9.0, 11.0), 8.0, 41)
+    s, start, _ = _drowsy_run(block)
+    assert not (s["drowsy_guard_level"] > s["drowsy_guard_t"])[start:].any()
+
+
+@pytest.mark.parametrize("style", ["baseline", "adaptive"])
+def test_the_drowsiness_limit_is_held_from_the_warm_up_in_either_style(style):
+    s, start, _ = _drowsy_run(_slow_block([(60, SLOW_UV), (120, 2.5 * SLOW_UV), (60, SLOW_UV)]),
+                              bindings={"threshold_style": style})
+    limit = s["drowsy_guard_t"][start:]
+    assert np.ptp(limit) == 0.0, style
+    # And it is the warm-up's level: the median of the 30 s average over the
+    # warm-up's last minute.
+    seed = np.median(s["theta_slow"][start - 60 * FS: start])
+    assert limit[0] == pytest.approx(seed, rel=0.02), (limit[0], seed)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_drowsiness_guard_off_changes_nothing_else(backend):
+    # The same rise that the guard cuts: with the mode off its limit is out of
+    # reach, nothing is cut, and the volume is the two scores' product throughout.
+    block = _slow_block([(60, SLOW_UV), (150, 2.5 * SLOW_UV)])
+    on, start, _ = _drowsy_run(block, backend=backend)
+    off, _, _ = _drowsy_run(block, backend=backend, bindings={"drowsy_guard": "off"})
+    assert (on["output/audio_gain"][start:] == 0.0).any()
+    assert not (off["drowsy_guard_level"] > off["drowsy_guard_t"]).any()
+    assert off["drowsy_guard_t"][start] >= 1e8
+    sl = slice(start + 2 * FS, None)
+    g = off["output/audio_gain"][sl]
+    want = (_sig(STEEPNESS * (off["up_smooth"] / off["up_t"] - 1))
+            * _sig(STEEPNESS * (off["alpha_t"] / off["alpha_smooth"] - 1)))[sl]
+    hb = (off["hbeta_guard_level"] > off["hbeta_guard_t"])[sl]
+    assert not hb.any()
+    np.testing.assert_allclose(g, want, rtol=1e-6, atol=1e-9)
+    # Every stream the guard does not feed is identical on and off.
+    for name in ("up_smooth", "alpha_smooth", "up_t", "alpha_t", "hbeta_guard_level"):
+        np.testing.assert_array_equal(on[name], off[name], err_msg=name)

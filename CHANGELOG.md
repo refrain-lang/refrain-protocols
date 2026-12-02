@@ -19,8 +19,16 @@
   changed by 0.077-0.087 per 100 ms at the 90th percentile (an on/off gate on
   the same bands, measured alongside it and not shipped: tone on 46-63%,
   0.40-0.45, 20-28 stops a minute); a step in both bands reaches half its
-  effect in 1.1 s rising, 0.8 s falling. Companion guide and design note
-  included; listed in `KNOWN_GAPS` of the editor round-trip test.
+  effect in 1.1 s rising, 0.8 s falling. **A drowsiness guard is on by
+  default:** 5-8 Hz averaged over 30 s, muting the volume while it stays above
+  1.5 times its warm-up level (held in both threshold styles, debounced), so
+  "8-12 Hz down" cannot be earned by getting drowsy. There is no fast theta
+  mute and no eye guard, which at Fz would cut on nearly every blink. On five
+  real sessions it was never on in a quiet stretch. Blinks of up to 200 uV
+  every 2-4 s do not trip it; 300 uV blinks that start only after the warm-up
+  do. Switch it off with `drowsy_guard = "off"`; the outputs are then identical
+  to the file without it. Companion guide and design note included; listed in
+  `KNOWN_GAPS` of the editor round-trip test.
 - **`theta_down` 1.0.0 (new, draft).** Theta (4-7 Hz) as the single trained band, on
   one declared-latency envelope (340 ms): a continuous tone that rises as
   theta falls below a threshold held from the warm-up by default, a

@@ -63,6 +63,32 @@ reproducible from this repository.
   `dwell_rearm` with one extra term whose limit the mode pins out of reach or at
   zero. It costs one extra threshold (`chime_gate_t`) that a host may list.
 
+- **Drowsiness guard, on by default** (added 2026-12-02 at the practitioner's
+  request, before first release). In a live Fz session the alpha peak slid from
+  9.2 to 7.5 Hz while 8-12 Hz fell; a file that rewards less 8-12 Hz and watches
+  nothing slower can be satisfied partly by drowsiness. It is
+  `smr_consolidated`'s slow guard: a 30 s average of a theta envelope against
+  its warm-up median times a margin, held in both styles, debounced, a mute. No
+  fast theta mute and no eye guard, which at Fz fire on nearly every blink.
+  - **Band 5-8 Hz**, not the SMR files' 4-7 or 4-8. A 0.2-0.4 s blink is mostly
+    below 5 Hz: 200 uV blinks every 2-4 s starting after the warm-up held the
+    guard on 0-2% of the block at 5-8 Hz, 9-84% at 4-8, 51-94% at 4-7. A slowed
+    alpha at 7-8 Hz is inside 5-8 and nearly outside 4-7. A drowsy drift was
+    caught equally by all three; with blinks throughout, 93-100% at 5-8 against
+    17-94%.
+  - **Margin 1.5, window 30 s.** On every quiet stretch of five real sessions:
+    0%. Over whole blocks 0-7.5%, of which 0-0.4% outside the 20-30 Hz guard's
+    own mutes (4.1% in one session, a large artifact at its end). 1.4x doubled
+    that; 1.6x missed drifts of 1.4-1.6x most of the time. 45 s fired more on
+    real blocks and blinks; 20 s let more blinks through.
+  - **Rejected: a low-power mean** (averaging a root of the envelope so a rare
+    spike counts less). The average starts from zero in the warm-up, the root
+    magnifies that, and the held limit came out far too low.
+  - **Known limit:** 300 uV blinks every 2-4 s that appear only after the
+    warm-up trip it (18-78%). Pinned by a test.
+  - With the guard off, every output is identical to the file without it
+    (checked sample for sample on both engines).
+
 ## Result
 
 Volume above 0.05 for 89-99% of the block (the gate's tone: 46-63%), 10th /

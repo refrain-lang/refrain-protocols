@@ -128,6 +128,69 @@ quiet part, 13 times a minute; at 4x, 1.6% and 1.7 a minute. On the other four
 the warm-up median was 2.9-15 uV, the amplifier's own noise, and 4x is almost
 never reached, so the guard needs a lower margin there to do anything.
 
+### The drowsiness guard
+
+**On by default.** This protocol rewards less 8-12 Hz activity and, without a
+check, watches nothing slower. A rhythm that slows down and a rise in slow
+activity often go with drowsiness, so the volume could be earned partly by
+getting drowsy. The drowsiness guard silences the volume while slow activity
+(5-8 Hz) stays well above where it was in the warm-up.
+
+How it works: the 5-8 Hz level is averaged over 30 seconds and compared with
+the same average measured during the last minute of the warm-up. When it has
+been more than 1.5 times that warm-up level for 100 ms, the volume is cut to 0;
+it comes back 200 ms after the level falls below. The warm-up level is held for
+the whole session in both threshold styles. It is the slow form of the guard in
+`smr_consolidated`; there is deliberately no fast theta mute and no eye guard,
+because at Fz both would cut the volume on nearly every blink.
+
+Why 5-8 Hz: a blink of 0.2-0.4 s puts most of its energy below 5 Hz, so starting
+at 5 Hz keeps blinks out; ending at 8 Hz takes in an alpha rhythm that has slowed
+to 7-8 Hz and stays clear of the trained 8-12 Hz band. Measured on two quiet Fz
+recordings with synthetic additions (30 s, 1.5x):
+
+| Added to the recording | 4-7 Hz | 4-8 Hz | 5-8 Hz (used) |
+| --- | --- | --- | --- |
+| Blinks of 100 uV every 2-4 s, after the warm-up | on 0-1% | 0% | 0% |
+| Blinks of 200 uV | 51-94% | 9-84% | 0-2% |
+| Blinks of 300 uV | 95-96% | 94-95% | 18-78% |
+| Blinks of 300 uV, also in the warm-up | 0% | 0% | 0% |
+| Alpha (9-11 Hz) rising | 0% | 0% | 0% |
+| Drowsy drift: 5-8 Hz rising to 1.7-1.9x over 4 min | muted 98-100% of the last 3 min | 99-100% | 100% |
+| The same drift with 150 uV blinks throughout | 17-78% | 49-94% | 93-100% |
+
+The drift was built as a rhythm sliding from 9.2 to 7.5 Hz while it grows, plus
+rising 4-7 Hz activity. Its first mute came 3.2-3.9 minutes after the 4-minute
+rise began. A sudden sustained rise to 2.5 times the warm-up level mutes within
+about half a minute.
+
+On real sessions, replayed through the recorder's input filters (three Fz
+sessions on a second, low-noise amplifier, two Cz sessions on a headband), the guard was
+never on in the quiet stretches. Over whole blocks it was on 0-7.5% of the time.
+Most of that was time the 20-30 Hz guard was already muting for muscle or
+contact noise. The only session where it added much (4.1%) was one with a large
+artifact at the end of the recording.
+
+What it does not do:
+
+- **Large blinks that start only after the warm-up can trip it.** Blinks of
+  about 300 uV every 2-4 s add as much 5-8 Hz activity as a 1.5-fold rise. If
+  the person blinked like that in the warm-up too, it does not trip.
+- **It does not catch a rhythm that slows without growing.** In one client
+  session the alpha peak moved from 9.2 to 7.5 Hz while 8-12 Hz fell. The
+  guard's level stayed at most 0.70 of its limit.
+- **Rises under about 1.3 times the warm-up level are not caught,** and rises of
+  1.4-1.6 times are caught only part of the time.
+- **A drowsy warm-up sets the limit too high,** and the guard is then blind.
+
+**Turning it off.** Set "Drowsiness guard" (`drowsy_guard`, under Advanced) to
+off before the session starts. Every output is then identical to the protocol
+without the guard. To make it less sensitive during a session, raise
+"Drowsiness limit" (`drowsy_margin`). That setting is live.
+
+While it is cutting the volume, the recorder's inhibit indicator reads
+"drowsy", and the guard's on and off times are in the session record.
+
 ## Session flow
 
 | Phase | Duration | Output | Notes |
@@ -149,7 +212,7 @@ target (the scoring condition below), and not again until that condition has
 been false for 1 s. On the recordings measured that was 9.5-10.7 a minute.
 
 `reward.event` is for session statistics. It is true while both averaged bands
-are on the rewarded side of their thresholds and neither guard's level is over
+are on the rewarded side of their thresholds and no guard's level is over
 its limit, with the gate's timing (304 ms to start, dips up to 300 ms forgiven).
 It held 39-52% of the block.
 
@@ -174,6 +237,11 @@ under Advanced.
 | `artifact_guard` | off | off / on | no | Muscle guard |
 | `emg_guard_margin` | 4 | 1-20 | yes | 65-100 Hz limit, as a multiple of the warm-up median |
 | `emg_guard_uv` | 3.0 uV | 0.1-100 | yes | That warm-up median, seeded |
+| `drowsy_guard` | on | off / on | no | Drowsiness guard |
+| `drowsy_margin` | 1.5 | 1.1-2.0 | yes | 5-8 Hz limit, as a multiple of the warm-up level |
+| `drowsy_window` | 30 s | 5-60 s | no | Averaging window of the 5-8 Hz level |
+| `drowsy_guard_uv` | 5.0 uV | 0.5-60 | yes | That warm-up level, seeded |
+| `theta_lo_hz` `theta_hi_hz` | 5, 8 Hz | 1-45 | no | Drowsiness band edges |
 | `guard_debounce` | 100 ms | 4-300 | no | How long a guard's level must stay over its limit before it mutes |
 | `chime` | off | off / on | no | Chime when both bands come on target |
 
@@ -181,6 +249,11 @@ Band edges bake into the filters when the protocol resolves; changing them needs
 a restart.
 
 ## Measured behaviour
+
+These figures were measured before the drowsiness guard was added and were not
+re-measured on these recordings. On the sessions the guard was measured on, it
+added 0-0.4% of muted time outside the 20-30 Hz guard's mutes, and 4.1% in one
+session with a large artifact at its end.
 
 Default controls, thresholds held from the warm-up, five single-channel
 recordings at 250 Hz replayed through the recorder's own runner on the Rust
@@ -222,7 +295,8 @@ whole block of that recording the volume was above 0.05 for 33% of the time.
 - When the guard cuts in, the volume drops to nothing at once and returns at
   once. If that happens more than about once a minute on a settled signal, raise
   `hbeta_guard_margin`. If the trainee is tensing, the guard is doing its job.
-- There is no eye or drowsiness guard. A blink can move any of the bands.
+- There is no eye guard. A blink can move any of the bands. The drowsiness
+  guard is built to ignore blinks of up to about 200 uV.
 
 ## Recorded data and review
 
@@ -238,6 +312,7 @@ nothing by themselves about the trainee.
 | Rewarding a band up while watching other bands | Operant conditioning of the sensorimotor rhythm (Sterman) | The general approach | The 13-15 Hz and 8-12 Hz targets, the Fz site, the continuous product of two scores and every number here are a practitioner's design |
 | Weighted band envelope | Smetanin et al. 2020 | The low-latency complex filter design | Latencies as in the gate |
 | Debounced guards with limits held from the warm-up | `smr_consolidated` in this library | The construction | Margins and the 200 ms average on 20-30 Hz chosen by measurement on the recordings above |
+| Drowsiness guard on a 30 s average of slow activity | `smr_consolidated` in this library | The construction | On by default; 5-8 Hz and margin 1.5 chosen by measurement against blinks and drowsy drifts (above) |
 
 ## Evidence limits
 
@@ -256,4 +331,4 @@ been shown to have any effect.
 
 ## Revision history
 
-- 1.0.0 - first draft.
+- 1.0.0 - first draft, with the drowsiness guard on by default.
