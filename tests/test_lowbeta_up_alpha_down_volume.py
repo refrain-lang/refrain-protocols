@@ -519,16 +519,45 @@ def _on_off_block():
                            for k in range(5) for tones in (ON, [(14.0, 0.8), (10.0, 2.0)])])
 
 
+#: The chime waits for both bands to stay on target for 3 s; the scoring event
+#: comes true after 304 ms of the same condition. So a chime lands this many
+#: samples after the scoring event's onset (give or take one host chunk).
+CHIME_HOLD_S = 3.0
+CHIME_LAG = round((CHIME_HOLD_S - 0.304) * FS)
+
+
+def _lands_after_its_onset(events, onsets):
+    return len(events) == len(onsets) and all(
+        abs(t - (o + CHIME_LAG)) <= FS // 10 for (t, _), o in zip(events, onsets))
+
+
+def test_the_chime_waits_three_seconds_on_target():
+    ev = _named(_json()["output"]["audio_chime"])
+    assert _ms(ev["duration"]) == CHIME_HOLD_S * 1000
+
+
 @pytest.mark.parametrize("backend", _backends())
-def test_no_chime_by_default_and_one_per_onset_when_switched_on(backend):
+def test_no_chime_by_default_and_one_per_sustained_hold_when_switched_on(backend):
     _, _, events = _run(_on_off_block(), backend=backend)
     assert events == []
     s, start, events = _run(_on_off_block(), backend=backend, bindings={"chime": "on"})
     assert [c for _, c in events] == ["audio_chime"] * 5, events
-    # Each lands on the sample the scoring event comes true (the event's state
-    # in the first chunk of the block predates the pinned thresholds; skip it).
+    # Each lands 3 s into its hold (the event's state in the first chunk of the
+    # block predates the pinned thresholds; skip it).
     onsets = [start + a for a, _ in _runs(s["reward.event.holds"][start:] > 0) if a > FS // 10]
-    assert [t for t, _ in events] == onsets, (events, onsets)
+    assert _lands_after_its_onset(events, onsets), (events, onsets)
+
+
+def test_a_hold_shorter_than_three_seconds_does_not_chime():
+    # On target for 2 s, five times, with long gaps: the scoring event comes
+    # true every time, the chime never does. This is what stopped it ringing
+    # every few seconds as both bands flick on and off target.
+    off = [(14.0, 0.8), (10.0, 2.0)]
+    block = np.concatenate([_signal(d, tones, seed=k) for k, (d, tones) in enumerate(
+        [(1.0, off)] + [(2.0, ON), (4.0, off)] * 5)])
+    s, start, events = _run(block, bindings={"chime": "on"})
+    assert len(_runs(s["reward.event.holds"][start + FS // 2:] > 0)) == 5
+    assert events == [], events
 
 
 def test_the_chime_does_not_repeat_until_the_condition_has_been_false_for_a_second():
@@ -543,7 +572,7 @@ def test_the_chime_does_not_repeat_until_the_condition_has_been_false_for_a_seco
     gaps = [n for _, n in _runs(~held)][1:]      # the two stretches between the three
     assert len(onsets) == 3, onsets
     assert len(gaps) == 2 and gaps[0] < FS < gaps[1], gaps  # one under a second, one over
-    assert [t for t, _ in events] == [onsets[0], onsets[2]], (events, onsets)
+    assert _lands_after_its_onset(events, [onsets[0], onsets[2]]), (events, onsets)
 
 
 # --------------------------------------------------------------------------

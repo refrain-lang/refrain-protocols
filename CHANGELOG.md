@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+- **`lowbeta_up_alpha_down_volume` 1.2.0: the chime waits for a 3 s hold.**
+  With `chime = "on"` it used to sound the moment both bands came on target
+  (304 ms), and since both bands flick on and off target constantly that was
+  9.5-10.7 a minute on the measured recordings and about 11 a minute in a live
+  session, where the practitioner found it too frequent to bear. It now sounds
+  once both bands have stayed on target for 3 s, still re-arming after 1 s off
+  target: about 2.5 a minute replayed on that session, and a chime marks a held
+  success rather than a touch. The scoring event, the volume, the timbre and
+  the default (`chime = "off"`) are unchanged.
+
 ## 0.8.1 — the low-beta volume says which band is off
 
 ### Changed

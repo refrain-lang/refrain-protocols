@@ -33,7 +33,8 @@
 //   Recorder's warm voice takes its brightness from it, so too much 8-12 Hz
 //   veils the sound (darker, softer) while the volume still follows both. A
 //   host without such a voice ignores the channel; nothing else changes, and
-//   `audio_gain`, the scoring event and the chime are exactly as in 1.0.0.
+//   `audio_gain` and the scoring event are exactly as in 1.0.0. (The chime
+//   waits longer since 1.2.0; see SCORING AND THE CHIME.)
 //
 // SMOOTHING. The scores do not read the raw envelopes. Each trained band's
 // envelope goes through two 400 ms exponential averages in a row (`up_smooth`,
@@ -216,9 +217,14 @@
 // guard's level is over its limit, with the sibling's timing (304 ms to
 // start, dips up to 300 ms forgiven). It held 39-52% of the block. Nothing
 // sounds on it by default. `chime = "on"` adds one chime each time that
-// condition comes true, and not again until it has been false for 1 s:
-// 9.5-10.7 a minute on these recordings. A mode cannot switch an event
-// output, so the chime is its own `dwell_rearm` with one extra term whose
+// condition has held for 3 s, and not again until it has been false for 1 s.
+// Until 1.2.0 it chimed as soon as the condition came true (304 ms): 9.5-10.7
+// a minute on these recordings, and about 11 a minute in a live session on
+// 2026-12-03, where the trainee's practitioner found it too frequent to bear.
+// Replaying that session's block, a 3 s hold gives about 2.5 a minute (2 s
+// about 4, 1 s about 7), and a chime now means "held it", not "touched it".
+// The scoring event keeps 304 ms: it is statistics, not a sound. A mode
+// cannot switch an event output, so the chime is its own `dwell_rearm` with one extra term whose
 // limit the mode pins out of reach ("off") or at zero ("on").
 //
 // SESSION. 2 min muted warm-up, one 20 min training block, 30 s muted
@@ -272,7 +278,7 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.1.0"
+    version           = "1.2.0"
     evidence          = "exploratory"
     description       = "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it"
     title             = "Low-beta up, alpha down"
@@ -483,7 +489,8 @@ protocol "lowbeta_up_alpha_down_volume" {
     // threshold, 0.5 at it, toward 0 above. Muted with every other output.
     audio_timbre = sigmoid("alpha_t" / "alpha_smooth", midpoint: 1.0, steepness: 6)
     // Silent unless `chime` is "on": one chime each time the scoring
-    // condition comes true, and not again until it has been false for 1 s.
+    // condition has held for 3 s, and not again until it has been false for
+    // 1 s. (304 ms until 1.2.0, which rang about every 6 s; see the header.)
     audio_chime = dwell_rearm(
       condition: all_of([
         above("up_smooth",          "up_t"),
@@ -493,7 +500,7 @@ protocol "lowbeta_up_alpha_down_volume" {
         below("drowsy_guard_level", "drowsy_guard_t"),
         above("up_smooth",          "chime_gate_t"),
       ]),
-      duration: 304 ms,
+      duration: 3 s,
       rearm: 1 s,
       tolerance: 300 ms
     )
@@ -678,7 +685,7 @@ protocol "lowbeta_up_alpha_down_volume" {
     chime = mode {
       choices = ["off", "on"]
       default = "off"
-      label   = "Chime when both bands come on target"
+      label   = "Chime when both bands stay on target for 3 s"
     }
 
     // How long a guard's level must stay over its limit before the mute
