@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.2 — the low-beta chime waits for a held success
+
 ### Changed
 - **`lowbeta_up_alpha_down_volume` 1.2.0: the chime waits for a 3 s hold.**
   With `chime = "on"` it used to sound the moment both bands came on target
