@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.1 — the low-beta volume says which band is off
+
 ### Changed
 - **`lowbeta_up_alpha_down_volume` 1.1.0: a second output, `audio_timbre`.**
   The volume is the up score times the down score, so a trainee cannot hear
