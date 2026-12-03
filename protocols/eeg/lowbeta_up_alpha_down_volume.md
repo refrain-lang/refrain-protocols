@@ -207,6 +207,13 @@ Durations are fixed.
 it drives. The recorder can use the same value to raise and lower the system
 volume under the trainee's own music.
 
+`audio_timbre`, always (since 1.1.0): the down score on its own, 0 to 1 -- near
+1 with 8-12 Hz well below its threshold, 0.5 at it, toward 0 above. The volume
+is both scores multiplied, so it cannot tell the trainee which band is off
+target; this can. In the Coherence Recorder's warm voice it sets the
+brightness, so too much 8-12 Hz veils the sound while the volume still follows
+both bands. A host without such a voice ignores it.
+
 `audio_chime`, only when `chime` is "on": one chime each time both bands come on
 target (the scoring condition below), and not again until that condition has
 been false for 1 s. On the recordings measured that was 9.5-10.7 a minute.
