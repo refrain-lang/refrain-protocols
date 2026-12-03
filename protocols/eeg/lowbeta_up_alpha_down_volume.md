@@ -214,9 +214,12 @@ target; this can. In the Coherence Recorder's warm voice it sets the
 brightness, so too much 8-12 Hz veils the sound while the volume still follows
 both bands. A host without such a voice ignores it.
 
-`audio_chime`, only when `chime` is "on": one chime each time both bands come on
-target (the scoring condition below), and not again until that condition has
-been false for 1 s. On the recordings measured that was 9.5-10.7 a minute.
+`audio_chime`, only when `chime` is "on": one chime each time both bands have
+stayed on target (the scoring condition below) for 3 s, and not again until that
+condition has been false for 1 s. Before 1.2.0 it chimed the moment both bands
+came on target: 9.5-10.7 a minute on the recordings measured, and about 11 a
+minute in a live session, which was too frequent to bear. The 3 s hold gives
+about 2.5 a minute on that session, and a chime now marks a held success.
 
 `reward.event` is for session statistics. It is true while both averaged bands
 are on the rewarded side of their thresholds and no guard's level is over
@@ -250,7 +253,7 @@ under Advanced.
 | `drowsy_guard_uv` | 5.0 uV | 0.5-60 | yes | That warm-up level, seeded |
 | `theta_lo_hz` `theta_hi_hz` | 5, 8 Hz | 1-45 | no | Drowsiness band edges |
 | `guard_debounce` | 100 ms | 4-300 | no | How long a guard's level must stay over its limit before it mutes |
-| `chime` | off | off / on | no | Chime when both bands come on target |
+| `chime` | off | off / on | no | Chime when both bands stay on target for 3 s |
 
 Band edges bake into the filters when the protocol resolves; changing them needs
 a restart.
