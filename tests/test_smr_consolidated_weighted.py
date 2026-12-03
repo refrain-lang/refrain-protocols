@@ -36,9 +36,17 @@ def test_every_block_but_the_smr_reading_is_smr_consolidated():
     for section in ("requires", "thresholds", "inhibits", "reward", "output", "session"):
         assert w[section] == b[section], section
     assert set(w["derives"]) == set(b["derives"])
+    # `shoulder_envelope` (the burst chime's 8-12 Hz reading) follows the SMR
+    # reading's design and delay by construction, so it differs in the same
+    # one way; the check below holds it to that.
     for name in w["derives"]:
-        if name != "smr_envelope":
+        if name not in ("smr_envelope", "shoulder_envelope"):
             assert w["derives"][name] == b["derives"][name], name
+    for path_ir, kind in ((w, "weighted"), (b, None)):
+        _, call = _chain(path_ir["derives"]["shoulder_envelope"]["expression"])
+        args = {a["name"]: a["value"] for a in call["args"] if a["name"]}
+        assert args["latency"]["target"] == "control/smr_latency"
+        assert (args.get("kind") or {}).get("value") == kind
     assert set(w["controls"]) == set(b["controls"])
     for name in w["controls"]:
         if name != "smr_latency":

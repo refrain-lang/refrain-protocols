@@ -16,6 +16,93 @@
 //   recorder can load: `extends` needs a parent loader, and the recorder
 //   calls parse + resolve only. Hence a duplicate, held equal by a test.)
 //
+// BURST CHIME (`burst_chime`, default OFF; `burst_ratio` 2.5, `burst_dominance`
+//   1.0). An optional second sound beside the tone: ONE CHIME WHEN A BURST
+//   BEGINS. The burst definition is `smr_burst.refrain`'s, on this file's own
+//   SMR reading (200 ms weighted):
+//     bar     the envelope is above 2.5x the trainee's own rolling median
+//     shape   and at least as large as the 8-12 Hz envelope read the same way
+//     re-arm  and the pair has been false for 300 ms since the last chime
+//   The bar as a multiple of the median is after Ossadtchi et al. 2017 and
+//   Belinskaia et al. 2020 (both on alpha); the shape test, the re-arm and
+//   the chime are this library's. A mode cannot switch an event output, so
+//   the condition has a third term against `chime_gate_t`, which "off" pins
+//   out of reach.
+//   WHEN IT DOES NOT SOUND. Never while a mute is up (muscle, high-beta,
+//   theta, drowsiness: a mute folds into the condition; tested). The 8-12 Hz
+//   flag and the eye-movement flag do not stop it: the first is `exempt` (as
+//   in `smr_burst`), and a flag never gates an output.
+//   WHAT IT DOES NOT CHANGE. The tone, the reward (`reward.event` is still
+//   "SMR over threshold", de-bounced: reward time means what it meant) and
+//   every guard are sample for sample what they are with the chime off
+//   (tested). The chimes are an ADDITIONAL count. A host sees them as events
+//   on the `audio_chime` output channel, which is now bound in both settings
+//   and simply never fires when the chime is off.
+//
+//   MEASURED ON 7 RECORDINGS (BrainBit Flex, Cz; 63 minutes of block time;
+//   2026-12-02; read-only replays with the host's high-pass and 60 Hz notch,
+//   chime on, every other control at its default; NOT REPRODUCIBLE FROM THIS
+//   REPOSITORY - recordings are never committed), this file and its sibling:
+//
+//                                         200 ms weighted    320 ms tapered
+//     chimes a minute (per recording)     7.2 (3.3-9.4)      7.5 (3.8-9.6)
+//     same, phase-randomised surrogate    5.3                5.5
+//     reference bursts caught (+-300 ms)  48%                46%
+//     chime after the burst STARTED       208 ms (188-240)   324 ms (292-356)
+//     burst STILL GOING at the chime      29%                19%
+//     chimes within 0.3 s after a mute    9.1% (chance 6.3%) 8.5% (chance 6.3%)
+//
+//   "Reference bursts" are the Ossadtchi-style definition applied offline:
+//   stretches where a zero-phase 12-16 Hz envelope is over 2.5x its median.
+//   There were 13.4 a minute in block time, and THEY ARE SHORT: median 144 ms
+//   (quartiles 96-216); 28% last 208 ms or more, 9% last 324 ms or more, 3%
+//   half a second. Delay is median (quartiles) and does not include the
+//   output path (transport and audio, estimated 90-130 ms, unmeasured).
+//   WHY IT IS OFF BY DEFAULT, PLAINLY:
+//   - THE CHIME COMES AFTER MOST BURSTS HAVE ENDED. The reading's delay (200
+//     or 320 ms) is longer than the typical burst (144 ms). With the 200 ms
+//     reading 29% of the bursts it catches are still going when it sounds;
+//     WITH THE 320 ms READING 19%, AND ONLY 9% OF ALL BURSTS LAST THAT LONG:
+//     THE 320 ms FILE CANNOT DELIVER THE CHIME INSIDE A TYPICAL BURST. For
+//     the longer stretches a second reference picks out (median 0.7 s, 13 a
+//     minute) both land inside (99% and 97%), 344 and 452 ms after the start.
+//     It marks that a burst just happened, not that one is starting.
+//   - MOST OF IT IS NOT SPECIFIC TO EEG. On a surrogate with the same power
+//     spectrum and no burst structure the same rule chimes 5.3-5.5 times a
+//     minute (real / noise 1.4), and on burst-free synthetic noise 6.5-7.3.
+//   - NO SETTING FIXES BOTH. Bar and reading swept on the same recordings and
+//     surrogates (weighted reading; the bar swept on the engine's recorded
+//     streams, which over-counts chimes by about 6% against the engine):
+//
+//       reading  bar   chimes/min  on noise  real/noise  burst still going
+//       130 ms   2.0   22.7        25.4      0.9         60%
+//       130 ms   2.5   10.3         8.9      1.2         49%
+//       130 ms   3.0    4.3         1.9      2.3         42%
+//       130 ms   3.5    1.6         0.2      6.9         35%
+//       160 ms   2.5    9.1         7.1      1.3         41%
+//       160 ms   3.0    3.6         1.5      2.4         37%
+//       200 ms   2.5    7.9         5.4      1.5         30%
+//       200 ms   3.0    3.3         1.3      2.6         29%
+//       200 ms   3.5    1.1         0.2      7.1         16%
+//
+//     A higher bar makes the chime specific (and rare: 1-4 a minute) and
+//     later within its burst; a lower bar or a faster reading makes it
+//     timelier and no better than noise. Nothing here reaches both a
+//     real-to-noise ratio of 2 and half the marked bursts still going. That
+//     is a limit of marking burst onset from one electrode with a causal
+//     reading, on bursts this short; it is not a tuning problem.
+//   WHAT ELSE TO KNOW IF IT IS TURNED ON:
+//   - THE RATE IS SENSIBLE: about 7 a minute, one every 4-5 s.
+//   - BLINKS DO NOT ADD CHIMES; MUSCLE BURSTS ADD A FEW. Synthetic,
+//     burst-free noise, 9 minutes: a blink every 3 s LOWERS the rate (its
+//     theta content mutes the tone; 6.5 -> 4.4 a minute with the 200 ms
+//     reading, 7.3 -> 2.8 with the 320 ms one); a 0.5 s muscle burst every 5
+//     s leaves 19% of chimes within 0.3 s after its mute lifts (chance 7.6%).
+//   - A STRONG BURST CAN CHIME TWICE if a mute longer than 300 ms falls
+//     inside it (a burst that switches on abruptly leaks into 16-30 Hz and
+//     trips the high-beta mute; seen on synthetic bursts of 14-20 uV).
+//   NOBODY HAS HEARD IT, and no one has trained with it.
+//
 // NEEDS REFRAIN 0.28 OR LATER: the session uses `repeat { }` blocks and a phase
 //   duration bound to a control, which earlier resolvers reject (0.27 fails
 //   with "session.phases entries must be phase { ... } blocks"); the weighted
@@ -59,11 +146,11 @@
 protocol "smr_consolidated_weighted" {
 
   meta {
-    version           = "1.0.0"
+    version           = "1.1.0"
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one fast, weighted declared-latency envelope (200 ms), rewarded continuously - practitioner-selected site, bands, and thresholds"
     title             = "SMR training - continuous feedback, fast reading"
-    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away."
+    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away. An optional chime marks an SMR burst."
     family            = "smr"
     threshold_style   = "selectable"
     status            = "draft"
@@ -71,7 +158,7 @@ protocol "smr_consolidated_weighted" {
     eyes              = "open"
     goals             = ["focus_attention", "sleep_quality"]
     author            = "Peak Mind"
-    citation          = "Sterman M.B., operant conditioning of the sensorimotor rhythm; the band, the inhibit arrangement and the continuous tone here are not from that work"
+    citation          = "Sterman M.B., operant conditioning of the sensorimotor rhythm; the optional burst chime's bar as a multiple of the median envelope after Ossadtchi et al. 2017 (doi:10.1038/s41598-017-04012-0) and Belinskaia et al. 2020 (doi:10.1088/1741-2552/abc8d7), both on alpha. The band, the inhibit arrangement, the continuous tone, the shoulder test and the chime are not from any of that work"
     control_ref       = "library/operant/smr_sham@1.0"
     advanced_controls = [
       "site",
@@ -81,6 +168,7 @@ protocol "smr_consolidated_weighted" {
       "low_lo_hz", "low_hi_hz",
       "hbeta_lo_hz", "hbeta_hi_hz",
       "smr_latency", "reward_dwell",
+      "burst_ratio", "burst_dominance",
       "theta_inhibit_rate", "low_inhibit_rate", "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
       "guard_style", "emg_guard_style",
@@ -144,6 +232,41 @@ protocol "smr_consolidated_weighted" {
   // signal by default; a baseline-fixed absolute µV value when
   // `threshold_style` is switched to "baseline" (seeded from the live
   // signal so the switch isn't a cold start).
+  // --- Burst chime (optional: `burst_chime`). `smr_burst`'s burst definition,
+  // on this file's own SMR reading: the envelope over `burst_ratio` x the
+  // trainee's rolling median, and at least `burst_dominance` x the 8-12 Hz
+  // envelope beside it (the shape test: a real 12-16 Hz peak, not the skirt of
+  // a larger 8-12 Hz one). The shoulder is read with the SAME design and
+  // delay as the SMR envelope - a ratio of envelopes with different delays
+  // compares two different moments - so it is not `low_envelope`, the 320 ms
+  // reading the 8-12 Hz guard uses. The bar divides the SIGNAL by
+  // `burst_ratio` because a derive cannot read a threshold and a threshold
+  // cannot be scaled.
+  derive "shoulder_envelope" {
+    from = "raw"
+    pipeline = [
+      band_envelope(band: (low_lo_hz, low_hi_hz), latency: smr_latency, kind: "weighted"),
+    ]
+  }
+  derive "smr_burst_level" {
+    formula = "smr_envelope" / burst_ratio
+  }
+  derive "smr_dominance" {
+    formula = "smr_envelope" / ("shoulder_envelope" * burst_dominance)
+  }
+  threshold "smr_median" {
+    signal = "smr_envelope"
+    type   = percentile(target_pct: 50, window: 2 min)
+  }
+  // An event output cannot be switched by a mode directly, so the chime's
+  // condition has one extra term a mode can make impossible: "off" pins this
+  // limit where the envelope cannot reach it (the way `artifact_guard` pins
+  // the muscle limit); "on" puts it at zero, where the term is always true.
+  threshold "chime_gate_t" {
+    signal = "smr_envelope"
+    type   = absolute(value: burst_chime == "on" ? 0 uV : 1000000000 uV)
+  }
+
   threshold "smr_t" {
     signal       = "smr_envelope"
     type         = threshold_style == "baseline"
@@ -286,6 +409,9 @@ protocol "smr_consolidated_weighted" {
     threshold = percentile(target_pct: low_inhibit_rate, window: 2 min)
     action    = flag()
     kind      = "artifact"
+    // It pauses the reward's clock; it must not also freeze the chime's own
+    // (as in `smr_burst`): the chime has its own test against this band.
+    exempt    = ["audio_chime"]
   }
 
   // --- Eye-movement guard (self-contained: this derive, this inhibit and the
@@ -344,20 +470,27 @@ protocol "smr_consolidated_weighted" {
   }
 
   output {
-    // ONE SOUND, NOT TWO. `audio_chime` is deliberately UNBOUND. With no
-    // duration criterion the reward is held ~60% of the session (measured at
-    // 1.1.0, not re-measured), so a chime
-    // on `reward.event` fires 93 TIMES A MINUTE at the 4 ms de-bounce and
-    // 37/min even at 250 ms (n=13, measured) - more than one a second, which
-    // is a buzzer rather than a reinforcer. Taming it with the de-bounce
-    // costs 41 points of reward time, and the host cannot throttle it: the
-    // recorder honours a declared `min_interval` only on the texture-asset
-    // path, and the plain chime path has no cooldown that engages here.
-    // The tone already carries the contingency continuously, and
-    // the design doc's Stage 3 argument applies - two sounds muddle it.
-    // `reward.event` stays declared: reward time and the debrief's reward
-    // onsets are both measured from its `holds`, nothing sounds on it.
+    // THE TONE CARRIES THE CONTINGENCY, continuously. `reward.event` sounds
+    // nothing: with no duration criterion it is held ~60% of the session, and
+    // a chime on it would fire 93 TIMES A MINUTE at the 4 ms de-bounce and
+    // 37/min even at 250 ms (n=13, measured at 1.1.0) - a buzzer rather than
+    // a reinforcer. It stays declared because reward time and the debrief's
+    // reward onsets are both measured from its `holds`.
     audio_gain  = reward.continuous
+    // THE OPTIONAL SECOND SOUND (`burst_chime`): one chime when a burst
+    // begins - bar, shape test, and the pair false for 300 ms since the last
+    // chime, so one long burst gives one chime (see BURST CHIME in the
+    // header). It does not sound while a mute is up: a mute folds into the
+    // condition. It changes nothing about the tone or about scoring.
+    audio_chime = dwell_rearm(
+      condition: all_of([
+        above("smr_burst_level", "smr_median"),
+        above("smr_dominance", 1.0),
+        above("smr_envelope", "chime_gate_t"),
+      ]),
+      duration: 4 ms,
+      rearm: 300 ms
+    )
   }
 
   controls {
@@ -365,11 +498,19 @@ protocol "smr_consolidated_weighted" {
     // Defaults reproduce the hand-written 4 x 5 min with 2 min rests.
     block_len   = duration { default = 5 min; range = (2 min, 10 min); label = "Block length" }
     block_count = number   { default = 4;     range = (1, 8);           label = "Blocks" }
-    // --- Basic: the only two controls NOT listed in advanced_controls ---
+    // --- Basic: with `burst_chime` above, the only controls NOT listed in
+    // advanced_controls ---
     threshold_style = mode {
       choices = ["adaptive", "baseline"]
       default = "adaptive"
       label   = "Threshold style"
+    }
+    // The optional second sound: a chime when an SMR burst begins (see BURST
+    // CHIME in the header). Chosen when the protocol is compiled.
+    burst_chime = mode {
+      choices = ["off", "on"]
+      default = "off"
+      label   = "Chime when a burst begins"
     }
     smr_reward_pct = percent {
       default      = 40
@@ -460,6 +601,22 @@ protocol "smr_consolidated_weighted" {
       default      = 4 ms
       range        = (4 ms, 500 ms)
       label        = "Reward de-bounce"
+      live_tunable = false
+    }
+
+    // --- Advanced: the burst chime's bar and shape test (as in `smr_burst`;
+    // 2.5x the median is a published burst threshold, 1.0 is where a band
+    // stops being a skirt; neither is fitted). Resolve-time only. ---
+    burst_ratio = number {
+      default      = 2.5
+      range        = (1.5, 4.0)
+      label        = "Burst bar (x median)"
+      live_tunable = false
+    }
+    burst_dominance = number {
+      default      = 1.0
+      range        = (0.3, 2.0)
+      label        = "Burst dominance over 8-12 Hz"
       live_tunable = false
     }
 
