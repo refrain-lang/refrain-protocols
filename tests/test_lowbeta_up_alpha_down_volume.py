@@ -242,9 +242,9 @@ def test_each_trained_band_is_averaged_twice_before_anything_reads_it():
         assert f'"{stream}"' in seed, control
 
 
-def test_one_output_is_always_bound_and_the_chime_is_the_only_other():
+def test_the_volume_the_timbre_and_the_chime_are_the_only_outputs():
     ir = _json()
-    assert set(ir["output"]) == {"audio_gain", "audio_chime"}
+    assert set(ir["output"]) == {"audio_gain", "audio_timbre", "audio_chime"}
     assert set(ir["inhibits"]) == {"hbeta", "emg", "drowsy"}
 
 
@@ -314,6 +314,33 @@ def test_volume_is_the_product_of_the_two_scores(backend):
     assert np.ptp(up) > 0.5 and np.ptp(down) > 0.5
     assert (g <= np.minimum(up, down) + 1e-12).all()
     assert abs(np.corrcoef(up, down)[0, 1]) < 0.5
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_the_timbre_is_the_down_score_alone(backend):
+    # The volume is up x down, so it cannot say which band is off target. The
+    # timbre carries the down score by itself, for a host that can let the
+    # trainee hear the two apart.
+    s, start, _ = _run(_rhythms(60.0, seed=4, up=2.5, alpha=6.0), backend=backend)
+    sl = slice(start + 2 * FS, None)
+    down = _sig(STEEPNESS * (s["alpha_t"][sl] / s["alpha_smooth"][sl] - 1.0))
+    up = _sig(STEEPNESS * (s["up_smooth"][sl] / s["up_t"][sl] - 1.0))
+    timbre = s["output/audio_timbre"][sl]
+    np.testing.assert_allclose(timbre, down, rtol=1e-6, atol=1e-9)
+    # It moves with the alpha and not with the low beta.
+    assert np.ptp(timbre) > 0.5
+    assert abs(np.corrcoef(timbre, up)[0, 1]) < 0.5
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_too_much_alpha_veils_without_the_low_beta_mattering(backend):
+    high_alpha = _run(_signal(20.0, [(14.0, 4.0), (10.0, 14.0)]), backend=backend)
+    low_alpha = _run(_signal(20.0, [(14.0, 0.8), (10.0, 2.0)]), backend=backend)
+    for (s, start, _), want in ((high_alpha, "low"), (low_alpha, "high")):
+        t = s["output/audio_timbre"][start:]
+        settled = float(t[-len(t) // 3:].mean())
+        # Both have the volume near 0; only the timbre says which band did it.
+        assert (settled < 0.05) if want == "low" else (settled > 0.9), (want, settled)
 
 
 @pytest.mark.parametrize("backend", _backends())

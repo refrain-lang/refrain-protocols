@@ -25,6 +25,16 @@
 //   near 1 only when both are well on target. It is never exactly 0 because a
 //   band moved: only a guard, or the muted warm-up and cooldown, silence it.
 //
+//     timbre = down score            (output `audio_timbre`, since 1.1.0)
+//
+//   The volume cannot say WHICH band is off target. `audio_timbre` carries the
+//   down score on its own, so a host that can vary the sound's character as
+//   well as its level can let the trainee hear the two apart: the Coherence
+//   Recorder's warm voice takes its brightness from it, so too much 8-12 Hz
+//   veils the sound (darker, softer) while the volume still follows both. A
+//   host without such a voice ignores the channel; nothing else changes, and
+//   `audio_gain`, the scoring event and the chime are exactly as in 1.0.0.
+//
 // SMOOTHING. The scores do not read the raw envelopes. Each trained band's
 // envelope goes through two 400 ms exponential averages in a row (`up_smooth`,
 // `alpha_smooth`), and the thresholds, their warm-up seeds, the scores and the
@@ -262,7 +272,7 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.0.0"
+    version           = "1.1.0"
     evidence          = "exploratory"
     description       = "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it"
     title             = "Low-beta up, alpha down"
@@ -469,6 +479,9 @@ protocol "lowbeta_up_alpha_down_volume" {
 
   output {
     audio_gain = reward.continuous
+    // The down score alone (see WHAT IT DOES): 1 with 8-12 Hz well below its
+    // threshold, 0.5 at it, toward 0 above. Muted with every other output.
+    audio_timbre = sigmoid("alpha_t" / "alpha_smooth", midpoint: 1.0, steepness: 6)
     // Silent unless `chime` is "on": one chime each time the scoring
     // condition comes true, and not again until it has been false for 1 s.
     audio_chime = dwell_rearm(

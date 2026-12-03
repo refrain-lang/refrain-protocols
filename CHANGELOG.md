@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+- **`lowbeta_up_alpha_down_volume` 1.1.0: a second output, `audio_timbre`.**
+  The volume is the up score times the down score, so a trainee cannot hear
+  which band is off target. `audio_timbre` carries the down score (8-12 Hz
+  under its threshold) on its own, 0 to 1, muted with every other output. A
+  host that can vary the sound's character as well as its level can now let
+  the two be heard apart; the Coherence Recorder's warm voice takes its
+  brightness from it, so too much alpha veils the sound. `audio_gain`, the
+  scoring event and the chime are unchanged, and a host that does not know
+  the channel ignores it.
+
 ## 0.8.0 — theta down, a reworked SMR, and a volume that follows two bands
 
 ### Added
