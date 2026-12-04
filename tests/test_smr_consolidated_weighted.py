@@ -33,7 +33,9 @@ def _ir(path: Path, settings=None) -> dict:
 
 def test_every_block_but_the_smr_reading_is_smr_consolidated():
     w, b = _ir(PATH), _ir(BASE)
-    for section in ("requires", "thresholds", "inhibits", "reward", "output", "session"):
+    # `autopilot` too: the policy (named check, target, guards) is the same.
+    for section in ("requires", "thresholds", "inhibits", "reward", "output", "session",
+                    "autopilot"):
         assert w[section] == b[section], section
     assert set(w["derives"]) == set(b["derives"])
     for name in w["derives"]:

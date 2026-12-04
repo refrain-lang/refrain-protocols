@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Added
+- **Autopilot policies for `lowbeta_up_alpha_down_volume` 1.4.0,
+  `smr_consolidated` 1.4.0 and `smr_consolidated_weighted` 1.2.0**
+  (refrain's docs/AUTOPILOT-AUTHORING.md). None of them had one, so a host's
+  autopilot could not move anything, and in the baseline threshold style the
+  reward-rate slider, the obvious thing to reach for, only seeds the line once
+  at the end of the warm-up. Each policy moves the setting that is live in the
+  chosen style, paired as `alpha_theta` pairs its own: the rate (adaptive,
+  5-point steps) or the held line (baseline, 10% steps rounded to 0.1 uV).
+  Every knob only suggests; no guard is ever moved. Evidence `exploratory`.
+  - Low-beta: checks named `up` and `alpha` (8-12 Hz is trained down, so a
+    lower line is harder). Target 45-65%, not the default 50-75%: the design
+    rates (72% / 75%) give about 54% together, and the default band would ease
+    a correctly seeded session. 8-12 Hz is tightened first; its warm-up line
+    tends to sit slack. The joint share tracks the continuous volume (Spearman
+    0.997 with the mean volume over 25 threshold pairs on a synthetic block),
+    but one number cannot see a slack band behind a hard one.
+  - SMR: the check is named `smr` (a one-element `all_of`, same condition).
+    Target 50-75%, around the 60% design rate. The 8-12 Hz guard's ceiling is
+    25%, not 15%: it is on about 15% of the time by construction. 2 minutes
+    between moves, so a 5-minute block can take a second step.
+  - `smr_consolidated_weighted` carries exactly `smr_consolidated`'s policy;
+    `tests/test_smr_consolidated_weighted.py` now pins the `autopilot`
+    section too.
+
 ## 0.9.0 — one held chime, held thresholds, latency first
 
 ### Changed

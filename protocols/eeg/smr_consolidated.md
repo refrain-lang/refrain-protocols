@@ -4,7 +4,7 @@ Companion guide for `smr_consolidated.refrain`.
 
 ## Status
 
-- Version 1.3.0, `status = "draft"`, evidence tier `exploratory`.
+- Version 1.4.0, `status = "draft"`, evidence tier `exploratory`.
 - Needs Refrain 0.28 or later (the session's repeating blocks). A host on
   an older engine cannot load it.
 - Untested in training: no one has trained on this version. What is
@@ -100,6 +100,45 @@ Seeded values (`*_guard_uv`, `eye_guard_uv`, `drowsy_guard_uv`,
 written defaults are used only if the warm-up is skipped (see the notes below
 for what that costs).
 
+## Autopilot
+
+Since 1.4.0 the protocol carries a Refrain autopilot policy
+(`smr_consolidated_weighted` 1.2.0 carries the same one). When a host has
+autopilot turned on, it watches the training blocks (never the warm-up, rests
+or cooldown) and, after 2 minutes of clean signal in a block, may propose one
+change at a time, no more often than every 2 minutes, so a 5-minute block can
+take a second step. **Every proposal is a suggestion:** the practitioner
+applies it or not. Autopilot never changes a guard setting.
+
+| Control | Threshold style | Step | Limits | Suggest or auto |
+| --- | --- | --- | --- | --- |
+| SMR reward rate (`smr_reward_pct`) | adaptive | 5 points | 20-50 (SMR above its line 50-80% of the time) | Suggest |
+| SMR threshold (`smr_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 0.5-10 uV (its range) | Suggest |
+
+In the baseline style (the default) `smr_reward_pct` only seeds the line once,
+at the end of the warm-up; after that the slider moves nothing, so autopilot
+moves the line itself. In the adaptive style the line follows a percentile and
+SMR is above it at roughly the chosen rate by construction, so autopilot there
+only pulls a rate set far from the target back in.
+
+**Target: 50-75%** of clean training time with SMR above its line, the library
+default. The design rate (60%) is inside it; reward held 58-61% on the seven
+recordings, and SMR was above its line about 60% of the time live. The 8-12 Hz
+and eye guards only pause credit, so autopilot does not count their pauses
+against reward; it reports them as guard activity.
+
+**Guards.** Each has a ceiling on the share of training time it is on, and a
+plain message shown when it is over (for example "Blinks or eye movements are
+pausing credit often. Ask the trainee to rest their gaze on one point; check
+the electrode is not moving."): muscle, high-beta, theta, drowsiness and eye
+15%; the 8-12 Hz guard 25%, because at its default rate it is on about 15% of
+the time by design (live 14-18%), and a 15% ceiling would hold advice back on a
+normal session about half the time.
+
+**Provenance tier: exploratory.** The numbers come from the design rate, the
+recordings above and one trainee's five-minute live runs at Cz, and need
+re-confirming on recorded sessions.
+
 ## Practitioner notes
 
 - **A held guard can latch, and does not recover on its own.** Each guard's
@@ -188,6 +227,10 @@ of training.
 
 ## Revision history
 
+- 1.4.0 (2026-12-04): an autopilot policy, suggest-only: the reward check is
+  named "smr"; `smr_reward_pct` (adaptive) and `smr_threshold_uv` (baseline)
+  carry knobs; target 50-75%; a ceiling and message for every guard. See
+  "Autopilot" and `CHANGELOG.md`.
 - 1.3.0 (2026-12-03): thresholds held from the warm-up by default; a chime for
   an SMR burst held 0.5 s, at most one per 10 s (host-enforced). See
   `CHANGELOG.md`.

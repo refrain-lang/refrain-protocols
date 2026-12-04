@@ -4,13 +4,13 @@ Companion guide for `smr_consolidated_weighted.refrain`.
 
 ## Status
 
-- Version 1.1.0, `status = "draft"`, evidence tier `exploratory`.
+- Version 1.2.0, `status = "draft"`, evidence tier `exploratory`.
 - Needs Refrain 0.28 or later (the session's repeating blocks). A host on
   an older engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
   established is signal behaviour on recordings and synthetic signals, not any
   effect of training.
-- This protocol is `smr_consolidated` (1.2.0) with one difference: the SMR
+- This protocol is `smr_consolidated` (1.4.0) with one difference: the SMR
   reading uses the engine's weighted envelope design at 200 ms instead of the
   tapered design at 320 ms. Everything else is identical to
   `smr_consolidated`, and a test (`tests/test_smr_consolidated_weighted.py`)
@@ -56,6 +56,14 @@ only pause reward credit.
 As `smr_consolidated`, except `smr_latency`: default 200 ms, range 130-600 ms,
 fixed when the protocol is compiled (not live). Lower is faster and leakier
 (160 ms: about 1.3x the 11 Hz leak of 200 ms); higher is slower.
+
+## Autopilot
+
+Since 1.2.0 the same autopilot policy as `smr_consolidated` 1.4.0, held
+identical by the same test: suggest-only, `smr_reward_pct` in the adaptive
+style and `smr_threshold_uv` in the baseline style, a 50-75% target, and a
+ceiling and message for every guard (25% for the 8-12 Hz guard). See
+"Autopilot" in `smr_consolidated.md`.
 
 ## Practitioner notes
 
@@ -140,6 +148,8 @@ benefit.
 
 ## Revision history
 
+- 1.2.0 (2026-12-04): follows `smr_consolidated` 1.4.0 - its autopilot
+  policy, suggest-only.
 - 1.1.0 (2026-12-03): follows `smr_consolidated` 1.3.0 - thresholds held from
   the warm-up by default; a chime for an SMR burst held 0.5 s, at most one per
   10 s (host-enforced).
