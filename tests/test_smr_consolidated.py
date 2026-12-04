@@ -102,7 +102,7 @@ def _after_onset(s: dict, seconds: float) -> dict:
 
 def test_version_is_1_5_0():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
-    assert ir["meta"]["version"]["value"] == "1.5.0"
+    assert ir["meta"]["version"]["value"] == "1.6.0"
 
 
 def test_the_threshold_is_held_from_the_warm_up_by_default():
@@ -438,7 +438,7 @@ def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knob):
     ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"threshold_style": style})
     got = {n: c.autopilot for n, c in ir.controls.items() if c.autopilot is not None}
     assert list(got) == [knob]
-    assert (got[knob].fixes, got[knob].higher_is, got[knob].apply) == ("smr", "harder", "suggest")
+    assert (got[knob].fixes, got[knob].higher_is, got[knob].apply) == ("smr", "harder", "auto")
     ap = ir.autopilot
     assert ap.reward_target == (0.50, 0.75) and ap.phases is None
     guards = {g.inhibit: g.max_frac for g in ap.guards}
