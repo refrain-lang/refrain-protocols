@@ -10,7 +10,7 @@ alongside this file but does not ship in the library; where this guide says
 
 | Field | Value |
 | --- | --- |
-| Protocol version | 1.4.0 |
+| Protocol version | 1.6.0 |
 | Library status | **Draft - untested as a complete system** |
 | Evidence tag | Exploratory |
 | Default site | Fz, referenced to the amplifier reference |
@@ -258,8 +258,8 @@ under Advanced.
 | Control | Default | Range | Live | Effect |
 | --- | --- | --- | --- | --- |
 | `threshold_style` | baseline | baseline / adaptive | no | Baseline: thresholds read from the last minute of the warm-up and held. Adaptive: each follows its band's last 2 minutes, so the volume re-centres |
-| `up_reward_pct` | 28 | 15-85 | yes | Stored as a percentile: 28 means averaged 13-15 Hz is above its threshold 72% of the time. The recorder shows it as 72 |
-| `alpha_inhibit_rate` | 75 | 15-95 | yes | Averaged 8-12 Hz is below its threshold 75% of the time |
+| `up_reward_pct` | 20 | 15-85 | yes | Stored as a percentile: 20 means averaged 13-15 Hz is above its threshold 80% of the time. The recorder shows it as 80 (72 until 1.6.0) |
+| `alpha_inhibit_rate` | 60 | 15-95 | yes | Averaged 8-12 Hz is below its threshold 60% of the time (75 until 1.6.0) |
 | `site` | Fz | placement | no | Training site |
 | `up_lo_hz` `up_hi_hz` | 13, 15 Hz | 1-45 | no | 13-15 Hz band edges |
 | `alpha_lo_hz` `alpha_hi_hz` | 8, 12 Hz | 1-45 | no | 8-12 Hz band edges |
@@ -320,8 +320,11 @@ whole block of that recording the volume was above 0.05 for 33% of the time.
 Since 1.4.0 the protocol carries a Refrain autopilot policy. When a host has
 autopilot turned on, it watches the training block (never the muted warm-up or
 cooldown) and, after 2 minutes of clean signal, may propose one change at a
-time, no more often than every 3 minutes. **Every proposal is a suggestion:**
-the practitioner applies it or not. Autopilot never changes a guard setting.
+time, no more often than every 3 minutes. Since 1.5.0 the host applies each
+proposal itself when the practitioner has Autopilot on for the session; off,
+every proposal is a suggestion. A line the practitioner moved by hand is never
+moved back automatically: that proposal stays a suggestion (Refrain 0.30).
+Autopilot never changes a guard setting.
 
 It moves the setting that is live in the chosen threshold style. In the
 baseline style (the default) the two rates only seed the lines once, at the end
@@ -329,10 +332,10 @@ of the warm-up, so autopilot moves the held lines themselves.
 
 | Control | Threshold style | Step | Limits | Suggest or auto |
 | --- | --- | --- | --- | --- |
-| 13-15 Hz reward rate (`up_reward_pct`) | adaptive | 5 points | 20-50 (above its line 50-80% of the time) | Suggest |
-| 8-12 Hz held-down rate (`alpha_inhibit_rate`) | adaptive | 5 points | 50-80 | Suggest |
-| 13-15 Hz threshold (`up_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 0.1-10 uV (its range) | Suggest |
-| 8-12 Hz threshold (`alpha_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 1-60 uV (its range) | Suggest |
+| 13-15 Hz reward rate (`up_reward_pct`) | adaptive | 5 points | 15-50 (above its line 50-85% of the time) | Auto |
+| 8-12 Hz held-down rate (`alpha_inhibit_rate`) | adaptive | 5 points | 50-80 | Auto |
+| 13-15 Hz threshold (`up_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 0.1-10 uV (its range) | Auto |
+| 8-12 Hz threshold (`alpha_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 1-60 uV (its range) | Auto |
 
 8-12 Hz is trained down, so a lower 8-12 Hz line, or a lower held-down rate,
 makes it harder.
@@ -344,20 +347,36 @@ but this share tracks it: on a synthetic block with 25 pairs of lines it ranked
 with the mean volume almost exactly (Spearman 0.997). It is not the share of
 time the trainee hears sound, which is nearly all of it.
 
-**Target: 45-65%.** The design rates (72% / 75%) put both bands on target about
-54% of the time if they are independent; the scoring event held 39-52% on the
-measured recordings. The library default of 50-75% would call a correctly
-seeded session too strict, and its 75% top lets both bands sit near 87%, where
-the volume is loud nearly all the time.
+**Target: 40-60%** (45-65% until 1.6.0). Each band's line is set from that
+person's own warm-up, so each band lands near its design rate for anyone; how
+often both are on target at once depends on how that person's two bands move
+together, and is not set per person. On OpenNeuro ds003478 (12 adults at rest,
+Cz, eyes open, lines seeded as this file seeds them):
+
+| Design rates (13-15 Hz / 8-12 Hz) | 13-15 Hz above | 8-12 Hz below | Both on target: median [middle half] (range) |
+| --- | --- | --- | --- |
+| 72% / 75% (until 1.6.0) | 67-79% | 68-84% | 52% [50-56] (47-62%) |
+| 80% / 60% (1.6.0) | 76-86% | 51-69% | 48% [44-50] (39-56%) |
+
+40-60% holds 11 of the 12 at the 1.6.0 rates; 45-65% would call 4 of them too
+strict straight away. This is rest without feedback; live, 8-12 Hz can drop
+once the sound starts.
 
 **Order.** When reward is above the target, the 8-12 Hz line is tightened
 before the 13-15 Hz one: its warm-up line tends to sit above the running level
 (live: 5.46 uV against about 3.9 uV), which leaves alpha barely trained.
 
-**What it cannot see.** It judges one number for two bands. If 13-15 Hz is too
-hard and 8-12 Hz too easy (live: 53% and 87%, together 41%), it eases 13-15 Hz
-and then holds once the joint share is in range, with 8-12 Hz still slack. To
-train 8-12 Hz then, lower its line by hand.
+**One band slack behind the other (1.6.0, Refrain 0.30).** The total is one
+number for two bands, so a band can sit on its rewarded side nearly all the
+time while the total looks fine: live, 8-12 Hz was below a line seeded at 75
+for 83% of five minutes, barely trained. Autopilot now judges each band
+against its design rate (baseline style): when the total is too low it eases
+the band furthest below its own rate, and with `balance_margin = 10%` it
+tightens a band more than 10 points above its rate while the total is on
+target; if the total then drops under the target, it eases the other band
+rather than undoing that. On the 12 resting recordings the margin never
+fired (highest 8-12 Hz rate 69% against 70%). In the adaptive style the lines
+follow the signal and none of this applies.
 
 **Guards.** The 20-30 Hz, muscle and drowsiness guards each have a 15% ceiling
 on the share of training time they are on. Over it, autopilot holds and shows
@@ -366,8 +385,8 @@ the trainee to unclench the jaw and relax the forehead and neck, then check the
 electrode is seated and the cable still.").
 
 **Provenance tier: exploratory.** The target and steps come from this file's
-design rates and one trainee's five-minute live runs at Fz, and need
-re-confirming on recorded sessions. Citations: Sterman (protocol lineage); Peak
+design rates, one trainee's live runs and the resting replay above, and need
+re-confirming on recorded training sessions. Citations: Sterman (protocol lineage); Peak
 Mind practice team 2026 (autopilot numbers).
 
 ## Practitioner notes
@@ -378,8 +397,10 @@ Mind practice team 2026 (autopilot numbers).
 - It lags. A sustained change takes about a second to show. The gate is about
   0.4 s quicker and much choppier.
 - Raising either rate lowers that band's bar and lifts the typical volume. At
-  rates of 50 / 50 the median volume on the recordings was 0.18; at the default
-  72 / 75 it was 0.41; at 80 / 80 it was 0.51.
+  rates of 50 / 50 the median volume on the recordings was 0.18; at 72 / 75
+  (the default until 1.6.0) it was 0.41; at 80 / 80 it was 0.51. The 1.6.0
+  default, 80 / 60, was not measured on those recordings; on the synthetic
+  test block it gave a median volume of 0.45-0.60 where 72 / 75 gave 0.60-0.68.
 - In the adaptive style a sustained improvement stops being louder after a
   couple of minutes, because the bars follow it.
 - When the guard cuts in, the volume drops to nothing at once and returns at
@@ -421,6 +442,13 @@ been shown to have any effect.
 
 ## Revision history
 
+- 1.6.0 (2026-12-04) - design rates 80% / 60% (were 72% / 75%), autopilot
+  target 40-60% (was 45-65%), `balance_margin = 10%`; needs Refrain 0.30.
+  From a live session in which the 8-12 Hz band went barely trained, and a
+  replay of 12 resting recordings (OpenNeuro ds003478). The drowsiness margin
+  stays 1.5: at 1.25 it fired on 2 of the 12 resting recordings (one 93% of
+  the time).
+- 1.5.0 - autopilot knobs apply themselves when Autopilot is on.
 - 1.4.0 (2026-12-04) - an autopilot policy, suggest-only: the two trained
   checks are named, each band has a rate knob (adaptive style) and a threshold
   knob (baseline style), target 45-65%, 8-12 Hz tightened first, a message

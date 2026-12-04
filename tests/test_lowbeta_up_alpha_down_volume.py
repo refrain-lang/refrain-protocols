@@ -132,11 +132,13 @@ def _warmup(seed=1):
     return _signal(WARMUP_S, [(14.0, 1.5), (10.0, 4.0), (25.0, 1.5)], seed=seed)
 
 
-def _run(block, *, backend="rust", warm=None, bindings=None, pins=PINS, amp=BRAINBIT):
+def _run(block, *, backend="rust", warm=None, bindings=None, pins=PINS, amp=BRAINBIT, rates=None):
     """Warm-up then block, stepped like a host.
 
     Returns (streams, block_start_sample, events), events as (sample, channel).
-    `pins=None` leaves the thresholds where the warm-up seeded them.
+    `pins=None` leaves the thresholds where the warm-up seeded them. `rates`
+    sets controls (the two difficulty rates) before the warm-up, so the seeds
+    read them.
     """
     if backend == "rust" and "rust" not in _backends():
         backend = "python"
@@ -145,6 +147,8 @@ def _run(block, *, backend="rust", warm=None, bindings=None, pins=PINS, amp=BRAI
     ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=chans,
                         backend=backend, record_streams=True)
     ev.start()
+    for name, value in (rates or {}).items():
+        ev.set_control(name, value)
     col = [c.upper() for c in chans].index("FZ")
     x = np.concatenate([_warmup() if warm is None else warm, block])
     X = np.zeros((len(x), len(chans)))
@@ -436,15 +440,18 @@ def test_more_volume_smoothing_steadies_the_volume():
     # the block, thresholds where the warm-up seeds them. The default is fast
     # (latency first); a practitioner who finds it jittery raises
     # `volume_smoothing`, and at 400 ms the 90th percentile of the change
-    # between samples 100 ms apart is at most 0.20 (two 400 ms averages, the
+    # between samples 100 ms apart is at most 0.21 (two 400 ms averages, the
     # 1.2.0 chain, gave 0.10; the gate it replaced, heard as choppy, 0.40-0.45),
-    # while the volume still uses most of its range.
+    # while the volume still uses most of its range. 1.6.0's rates (80 / 60)
+    # give 0.19-0.20 here, 1.5.0's (72 / 75) 0.19: the 8-12 Hz line now sits
+    # mid-range instead of on the flat top of its sigmoid, so 8-12 Hz moves the
+    # volume a little more (median volume 0.45-0.60, was 0.60-0.68).
     for seed in (11, 12, 13):
         x = _rhythms(WARMUP_S + 180.0, seed=seed)
         s, start, _ = _run(x[WARMUP_S * FS:], warm=x[: WARMUP_S * FS], pins={"volume_smoothing": 400.0})  # ms, live
         g = s["output/audio_gain"][start + 2 * FS:]
         change = np.abs(np.diff(g[:: FS // 10]))
-        assert np.percentile(change, 90) <= 0.20, (seed, np.percentile(change, 90))
+        assert np.percentile(change, 90) <= 0.21, (seed, np.percentile(change, 90))
         p10, p90 = np.percentile(g, [10, 90])
         assert p10 < 0.25 and p90 > 0.6, (seed, p10, p90)  # most of the range
 
@@ -469,11 +476,17 @@ def test_a_sustained_change_in_both_bands_reaches_the_volume_fast():
 # --------------------------------------------------------------------------
 # thresholds: held in the default style, moving in the other
 # --------------------------------------------------------------------------
+# What these two pin is the threshold STYLE (held vs following), so they run at
+# the rates their volume figures were written for, 1.5.0's 72 / 75; 1.6.0's
+# 80 / 60 put the 8-12 Hz line mid-range and every level here lower.
+OLD_RATES = {"up_reward_pct": 28.0, "alpha_inhibit_rate": 75.0}
+
+
 def _sustained_rise(style):
     """Wandering rhythms through the warm-up, then 13-15 Hz at twice that level for four minutes."""
     warm = _rhythms(WARMUP_S, seed=21)
     block = _rhythms(240.0, seed=22, up=3.0)
-    return _run(block, warm=warm, bindings={"threshold_style": style}, pins=None)
+    return _run(block, warm=warm, bindings={"threshold_style": style}, pins=None, rates=OLD_RATES)
 
 
 def test_default_style_holds_the_thresholds_where_the_warm_up_put_them():
@@ -768,8 +781,28 @@ def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knobs):
 def test_autopilot_block_targets_the_design_rates_and_watches_every_guard():
     ap = _ir(Q21).autopilot
     assert ap.evidence == "exploratory"
-    assert ap.reward_target == (0.45, 0.65)
+    assert ap.reward_target == (0.40, 0.60)
+    assert ap.balance_margin == pytest.approx(0.10)
     assert ap.phases is None
     assert ap.tighten_first == ("alpha", "up")
     assert {g.inhibit for g in ap.guards} == {"hbeta", "emg", "drowsy"}
     assert all(g.say for g in ap.guards)
+
+
+def test_design_rates_are_80_and_60_and_autopilot_can_ease_from_them():
+    # 1.6.0: 13-15 Hz above its line 80% of the time (stored as the 20th
+    # percentile), 8-12 Hz below its own 60%; in the adaptive style each rate
+    # keeps room to move both ways within its autopilot limits.
+    j = ir_to_json_obj(_ir(Q21, {"threshold_style": "adaptive"}))
+    c = j["controls"]
+    assert c["up_reward_pct"]["default"]["value"] == 20
+    assert c["alpha_inhibit_rate"]["default"]["value"] == 60
+    lo, hi = c["up_reward_pct"]["autopilot"]["limits"]
+    assert lo < 20 < hi
+    lo, hi = c["alpha_inhibit_rate"]["autopilot"]["limits"]
+    assert lo < 60 < hi
+    # The baseline lines are seeded from exactly those rates.
+    b = ir_to_json_obj(_ir(Q21))["controls"]
+    assert b["up_threshold_uv"]["seed"]["target_pct"]["target"] == "control/up_reward_pct"
+    assert b["alpha_threshold_uv"]["seed"]["target_pct"]["target"] == "control/alpha_inhibit_rate"
+    assert ir_to_json_obj(_ir(Q21))["autopilot"]["balance_margin"] == 0.1
