@@ -13,8 +13,18 @@ env:
   REFRAIN_VERSION: "0.29.0"
 
 jobs:
+  # Sharded for wall-clock: four jobs, each running every fourth test of the
+  # collected order (tests/conftest.py) across its own four vCPUs. Each shard
+  # prints "N passed, M deselected"; the N's sum to the whole suite.
   validate:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      PYTEST_SHARDS: 4
+      PYTEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -67,9 +77,10 @@ jobs:
           git diff --exit-code catalog.json || (echo "::error::catalog.json is stale — run tools/build_catalog.py and commit" && exit 1)
       # -n auto: one worker per vCPU (4 on ubuntu-latest). The suite is
       # independent per test; --dist worksteal keeps the workers busy when a
-      # few long protocol replays land on the same one.
+      # few long protocol replays land on the same one. --durations lists the
+      # slowest tests, to rebalance from if one shard falls behind.
       - name: Validate (parse + meta schema + catalog)
-        run: pytest -q -n auto --dist worksteal tests/
+        run: pytest -q -n auto --dist worksteal --durations=15 tests/
 
   # Behavioural gate. `validate` proves each protocol parses and carries valid
   # metadata; this proves the engine actually behaves as the protocol claims.
