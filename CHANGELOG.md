@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.11.0 — low-beta volume trains both bands
+
 ### Changed
 - **`lowbeta_up_alpha_down_volume` 1.6.0: design rates 80% / 60%, autopilot
   target 40-60%, and rebalancing on.** From a live session (2026-12-04): the
