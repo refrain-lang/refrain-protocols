@@ -1200,7 +1200,7 @@
       "name": "lowbeta_up_alpha_down_volume",
       "draft": true,
       "meta": {
-        "version": "1.5.0",
+        "version": "1.6.0",
         "chime_min_interval_s": 20.0,
         "evidence": "exploratory",
         "description": "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it",

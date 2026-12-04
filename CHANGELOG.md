@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Changed
+- **`lowbeta_up_alpha_down_volume` 1.6.0: design rates 80% / 60%, autopilot
+  target 40-60%, and rebalancing on.** From a live session (2026-12-04): the
+  8-12 Hz line seeded at 75 sat above the running level, so the band was below
+  it 83% of the time for five minutes and barely trained, while the total sat
+  on target and autopilot did nothing.
+  - `up_reward_pct` 28 -> 20 (13-15 Hz above its line 80% of the time; the
+    recorder shows 80) and `alpha_inhibit_rate` 75 -> 60. The adaptive-style
+    autopilot floor for `up_reward_pct` drops 20 -> 15 so it can still ease.
+  - `reward_target` 45-65% -> 40-60%, and `balance_margin = 10%` (Refrain
+    0.30 advice v2: a band more than 10 points above its design rate while
+    the total is on target is tightened; the other band is eased if the total
+    then drops).
+  - Measured on OpenNeuro ds003478 (12 resting adults, Cz, eyes open, lines
+    seeded as the file seeds them): each band within about 9 points of its
+    design rate; both on target 48% median (39-56%); 40-60% holds 11 of 12,
+    where 45-65% would have eased 4 at once; the margin fired on none.
+  - Not changed: `drowsy_margin` stays 1.5. At 1.25 the guard fired on 2 of
+    the 12 resting recordings (one 93% of the time), and the file's earlier
+    measurements found 1.4 muting up to 24.5% of real blocks; it is live, so a
+    practitioner can lower it for a trainee who drifts.
+  - Evidence stays "exploratory": one trainee live, plus rest without feedback.
+- **Needs `refrain >= 0.30.0`** (the resolver must know `balance_margin`); CI
+  pins refrain 0.30.0.
+
+
 ## 0.10.1 — autopilot applies itself
 
 ### Changed

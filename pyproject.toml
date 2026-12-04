@@ -49,8 +49,14 @@ classifiers = [
 # gives its eye-movement guard `action = hold(release: ...)`, which an older
 # resolver refuses and which compiles to IR-JSON 0.9. A 0.28 core refuses a
 # 0.9 document at load, so resolver and core both have to be 0.29.
+#
+# v0.30.0 is load-bearing for the resolver only: `lowbeta_up_alpha_down_volume`
+# declares `balance_margin` in its `autopilot { }` block, which an older
+# resolver refuses as an unknown setting. The key is advice-only and bumps no
+# IR-JSON version, so an older CORE loads the resolved protocol and simply
+# never rebalances (its advice is advisor v1).
 dependencies = [
-  "refrain >= 0.29.0",
+  "refrain >= 0.30.0",
 ]
 
 [project.optional-dependencies]

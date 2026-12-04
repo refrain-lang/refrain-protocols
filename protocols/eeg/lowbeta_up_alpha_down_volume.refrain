@@ -1,3 +1,13 @@
+// 1.6.0 moves the two design rates to 13-15 Hz above its line 80% of the
+// time and 8-12 Hz below its own 60% (were 72% / 75%), re-centres the
+// autopilot target on them (40-60%, was 45-65%) and turns on rebalancing
+// (`balance_margin = 10%`, refrain 0.30 autopilot advice v2): while the
+// total is on target, a band passing more than 10 points above its design
+// rate is tightened. Why: in a live session (2026-12-04) the 8-12 Hz line
+// seeded at 75 sat above the running level and the band was below it 83% of
+// the time for five minutes, barely trained, while the total sat on target.
+// Measured on 12 resting recordings; see AUTOPILOT below. Evidence "exploratory".
+//
 // 1.4.0 adds an autopilot policy (refrain docs/AUTOPILOT-AUTHORING.md), so a
 // host's autopilot can propose threshold changes instead of the practitioner
 // hand-tuning: the two trained checks are named ("up", "alpha"), each has a
@@ -114,12 +124,14 @@
 // follows each band's own last 2 minutes instead, so the volume re-centres:
 // a sustained improvement stops being louder after a couple of minutes.
 //
-// DIFFICULTY. One setting per trained band, the sibling's names and defaults:
-// how often that band's averaged envelope should be on the rewarded side.
-//     13-15 Hz reward rate    72   above its threshold 72% of the time
-//     8-12 Hz held-down rate  75   below its threshold 75% of the time
-//   (`up_reward_pct` is stored as the percentile, 28; the recorder shows it
-//   inverted.) Raising either rate lowers that bar and lifts the typical
+// DIFFICULTY. One setting per trained band, the sibling's names: how often
+// that band's averaged envelope should be on the rewarded side.
+//     13-15 Hz reward rate    80   above its threshold 80% of the time
+//     8-12 Hz held-down rate  60   below its threshold 60% of the time
+//   (`up_reward_pct` is stored as the percentile, 20; the recorder shows it
+//   inverted. Until 1.6.0 the defaults were the sibling's, 72 / 75: the
+//   8-12 Hz line then sat high enough that the band was barely trained, see
+//   AUTOPILOT.) Raising either rate lowers that bar and lifts the typical
 //   volume: at 50 / 50 the median volume on the recordings below was 0.18,
 //   at 40 / 60 0.25, at 28 / 75 0.41, at 20 / 80 0.51.
 //
@@ -274,7 +286,7 @@
 //
 //     style      13-15 Hz ("up")                  8-12 Hz ("alpha")
 //     adaptive   up_reward_pct, 5 points,         alpha_inhibit_rate, 5 points,
-//                  within 20-50                     within 50-80
+//                  within 15-50                     within 50-80
 //     baseline   up_threshold_uv, 10% of itself,  alpha_threshold_uv, 10% of
 //                  to 0.1 uV, whole range           itself, to 0.1 uV, whole range
 //
@@ -295,17 +307,36 @@
 //   a hard one: in the live run below 13-15 Hz was above its line 53% of the
 //   time and 8-12 Hz below its own 87%, together 41%. Autopilot eases the
 //   worse band (13-15 Hz) and then, once the joint share is in the band,
-//   holds with 8-12 Hz still slack. A practitioner who wants 8-12 Hz trained
-//   lowers its line by hand.
-//   TARGET 45-65%, not the default 50-75%. The design rates (13-15 Hz above
-//   its line 72% of the time, 8-12 Hz below its own 75%) give 54% together if
-//   the bands are independent; the scoring event held 39-52% on the five
-//   recordings. The default band would call a correctly seeded session too
-//   strict and ease it, and its 75% top lets both bands sit near 87%, where
-//   the volume is loud nearly all the time. 45-65% centres the design point;
-//   65% is about both bands at 80% (the easiest row under DIFFICULTY, median
-//   volume 0.51). Live (Fz, one trainee, baseline style, five minutes): 41%,
-//   so it eases the 13-15 Hz line, the band furthest under its design rate.
+//   holds with 8-12 Hz still slack. That was 1.5.0. Since 1.6.0 (refrain
+//   0.30, advice v2) autopilot judges each band against its own DESIGN RATE,
+//   the percentile its line was seeded at (baseline style only; a moving
+//   line has none): when the total is too low it eases the band furthest
+//   below its design rate, and with `balance_margin = 10%` a band more than
+//   10 points above its design rate while the total is on target is
+//   tightened one step. If the total then falls under the target, the other
+//   band is eased rather than the tightening undone. A line the practitioner
+//   moved by hand is never moved back automatically (only suggested).
+//   TARGET 40-60% (45-65% until 1.6.0; the default is 50-75%). Measured on
+//   OpenNeuro ds003478 (CC0; 12 adults at rest, Cz against linked mastoids,
+//   resampled to 250 Hz, the recorder's input filters): the protocol's own
+//   envelopes over each whole recording, each line seeded as this file seeds
+//   it from the last 60 s of the first eyes-open stretch (67 s), scored on
+//   the next two eyes-open stretches with the instantaneous checks autopilot
+//   judges, guards not applied:
+//
+//     design (13-15 / 8-12)   13-15 Hz above   8-12 Hz below   both: median [middle half] (range)
+//     72 / 75 (to 1.5.0)       67-79%           68-84%          52% [50-56] (47-62%)
+//     80 / 60 (1.6.0)          76-86%           51-69%          48% [44-50] (39-56%)
+//
+//   Every band stayed within about 9 points of its design rate, because each
+//   line is set from that person's own warm-up. How often both are on target
+//   at once is not set per person: it depends on how the two bands move
+//   together (close to independent here, 80% x 60% = 48%). 40-60% holds 11 of
+//   the 12 (one at 39%); 45-65% would call 4 of them too strict at once. The
+//   10-point margin rebalanced none of them (highest 8-12 Hz rate 69%, against
+//   70%). This is rest without feedback: live, the 8-12 Hz band dropped once
+//   the sound started, which raises its rate, the case the margin is for.
+//   60% is about both bands at 77%.
 //   ORDER. `tighten_first = ["alpha", "up"]`: above the band, 8-12 Hz is
 //   tightened first, because its warm-up line tends to sit above the running
 //   level (live: 5.46 uV against about 3.9 uV), leaving it barely trained.
@@ -316,8 +347,9 @@
 //   message in plain words; over it, autopilot holds and shows the message.
 //   No `phases`: the default, every phase whose output is not muted, is the
 //   one block.
-//   Evidence "exploratory": the numbers come from the design rates and one
-//   trainee's five-minute runs, and need re-confirming on recorded sessions.
+//   Evidence "exploratory": the numbers come from the design rates, one
+//   trainee's live runs and the resting replay above, and need re-confirming
+//   on recorded training sessions.
 //
 // SESSION. 2 min muted warm-up, one 20 min training block, 30 s muted
 // cooldown, as the sibling. Fixed durations. 250 Hz or higher, AC-coupled.
@@ -328,7 +360,7 @@
 //
 // MEASURED (before the drowsiness guard was added; these five recordings
 // were not replayed again, so its effect on them is not in this table),
-// default controls, thresholds held from the warm-up, on five
+// the defaults of the time (rates 72 / 75), thresholds held from the warm-up, on five
 // single-channel recordings (250 Hz) replayed through the recorder's own
 // runner on the Rust engine: 0.5 Hz high-pass and 60 Hz notch as the recorder
 // applies them, 20 ms steps. Only the block counts. Recordings 1, 3 and 4 are
@@ -370,7 +402,7 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.5.0"
+    version           = "1.6.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own (dwell_rearm re-arms only after the
     // condition has been FALSE for a while). See SCORING AND THE CHIME.
@@ -619,14 +651,14 @@ protocol "lowbeta_up_alpha_down_volume" {
     // percentile: raising it makes 13-15 Hz harder to clear. Raising
     // `alpha_inhibit_rate` lifts the 8-12 Hz line, which is EASIER.
     up_reward_pct = percent {
-      default      = 28
+      default      = 20
       range        = (15, 85)
       label        = "13-15 Hz reward rate"
       live_tunable = true
-      autopilot = fixed_step { fixes = "up"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "auto"; only_when = threshold_style == "adaptive"; say = "13-15 Hz reward rate" }
+      autopilot = fixed_step { fixes = "up"; step = 5; higher_is = "harder"; limits = (15, 50); apply = "auto"; only_when = threshold_style == "adaptive"; say = "13-15 Hz reward rate" }
     }
     alpha_inhibit_rate = percent {
-      default      = 75
+      default      = 60
       range        = (15, 95)
       label        = "8-12 Hz held-down rate"
       live_tunable = true
@@ -829,10 +861,11 @@ protocol "lowbeta_up_alpha_down_volume" {
     evidence      = "exploratory"
     citation      = [
       "Sterman M.B., operant conditioning of the sensorimotor rhythm (protocol lineage; the bands, site and volume are local)",
-      "Peak Mind practice team 2026: target band and step sizes from this file's design rates (72% / 75%) and five-minute live runs at Fz (one trainee, baseline style); re-confirm on recorded sessions",
+      "Peak Mind practice team 2026: target band and step sizes from this file's design rates (80% / 60%), live runs at Fz and Cz (one trainee, baseline style) and a replay of OpenNeuro ds003478 (12 resting recordings, Cz); re-confirm on recorded training sessions",
     ]
-    rationale     = "The design rates (13-15 Hz above its line 72%, 8-12 Hz below 75%) put both bands on target about 54% of the time, measured 39-52% on recordings: the bottom edge of the default 50-75%, which would ease a correctly seeded session. 45-65% centres that point; 65% is about both bands at 80%. Tighten 8-12 Hz first: its seeded line drifts slack."
-    reward_target = (45%, 65%)
+    rationale     = "The design rates (13-15 Hz above its line 80%, 8-12 Hz below 60%) put both bands on target 48% of the time (39-56% across 12 resting recordings), so 40-60% leaves a correctly seeded session alone. A band more than 10 points above its own design rate while the total is on target is barely trained, so it is tightened (balance_margin). Tighten 8-12 Hz first: its seeded line drifts slack."
+    reward_target = (40%, 60%)
+    balance_margin = 10%
     watch         = 2 min
     between_moves = 3 min
     tighten_first = ["alpha", "up"]
