@@ -48,9 +48,10 @@ the neighbouring band, relative to its reading in its own band: 13 Hz read by
 10 Hz, -27.5 dB (4%). These figures were measured for the gate, whose
 envelopes these are.
 
-Each trained band's envelope then goes through one 400 ms exponential average
-(`up_smooth`, `alpha_smooth`; two in a row until 1.3.0). Everything that
-decides the volume reads those averaged envelopes:
+Each trained band's envelope then goes through one exponential average of
+`volume_smoothing` (default 100 ms, live; two of 400 ms in a row until 1.3.0)
+(`up_smooth`, `alpha_smooth`). Everything that decides the volume reads those
+averaged envelopes:
 
 ```
 up score    = sigmoid(up_smooth / up_t,       midpoint 1, steepness 6)
@@ -89,12 +90,26 @@ averaging, the product of the two scores changed by 0.6 between samples taken
 
 More averaging means a steadier volume, a narrower range and a longer delay.
 2 x 400 ms is the shortest that keeps the 90th-percentile change under 0.10 on
-every recording, and was the choice until 1.3.0. 1.3.0 takes the 1 x 400 ms
-row: 0.28 s of added delay instead of 0.67 s, for a change of 0.18 instead of
-0.086. Reward latency is the better-evidenced of the two (a 250-350 ms
-guideline, Sherlin et al. 2011; no lasting effect at 744 ms, Belinskaia et al.
-2020), and the gate this replaced, heard as choppy, changed by 0.40-0.45. If
-it sounds jittery in a session, 2 x 300 ms (0.50 s, 0.117) is the next row.
+every recording, and was the choice until 1.3.0.
+
+1.3.0 puts latency first. Reward latency is the constraint (a 250-350 ms
+guideline, Sherlin et al. 2011; in the one controlled EEG study, feedback at
+244 ms left lasting change and at 744 ms none, Belinskaia et al. 2020), and
+2 x 400 ms took 1.12 s from a step to half the change. Smoothing is now one
+stage set by `volume_smoothing`, default 100 ms, adjustable live. Measured on
+the tests' synthetic step and rhythms, through the Coherence Recorder's own
+volume smoother (50 ms up, 300 ms down):
+
+| `volume_smoothing` | First response | Halfway | Change per 100 ms, 90th percentile |
+|---|---|---|---|
+| none | 0.23 s | 0.31 s | 0.24 |
+| **100 ms (default)** | 0.30 s | 0.40 s | 0.21 |
+| 150 ms | 0.33 s | 0.45 s | 0.19 |
+| 400 ms | 0.44 s | 0.63 s | 0.12 |
+| 2 x 400 ms (until 1.3.0) | 0.73 s | 1.05 s | 0.07 |
+
+The gate this replaced, heard as choppy, changed by 0.40-0.45. Raise
+`volume_smoothing` for a trainee who finds the default jittery.
 
 From a step in both bands at once to the volume reaching half its change
 (synthetic signal, through the recorder's input filters): 1.12 s rising,
@@ -263,6 +278,7 @@ under Advanced.
 | `theta_lo_hz` `theta_hi_hz` | 5, 8 Hz | 1-45 | no | Drowsiness band edges |
 | `guard_debounce` | 100 ms | 4-300 | no | How long a guard's level must stay over its limit before it mutes |
 | `chime` | on | off / on | no | Chime when both bands stay on target for 0.5 s (at most one per 20 s) |
+| `volume_smoothing` | 100 ms | 20-800 ms | yes | One average on each trained band. Latency first: raise it only if the volume sounds jittery |
 
 Band edges bake into the filters when the protocol resolves; changing them needs
 a restart.

@@ -69,17 +69,25 @@
 //   percentile change over the 10th-to-90th percentile span: smoothed product
 //   0.038 over 0.35; smoothed envelopes 0.067 over 0.51).
 //
-//   1.3.0 moves to ONE 400 ms stage (the table's 1 x 400 ms row): 0.28 s of
-//   added delay instead of 0.67, for a 90th-percentile change of 0.18 per
-//   100 ms instead of 0.086. The design note's latency review put the 2 x
-//   400 ms chain at 1.12 s from a step to half the volume change, against a
-//   250-350 ms guideline for reward latency (Sherlin et al. 2011) and the one
-//   controlled EEG study, where feedback delayed to 744 ms left no lasting
-//   effect (Belinskaia et al. 2020). The gate this file replaced, heard as
-//   choppy, changed by 0.40-0.45 per 100 ms; 0.18 is under half of that, and
-//   the recorder's 300 ms release takes the edge off every fall. Reward
-//   latency is the better-evidenced of the two. Not yet heard in a session:
-//   if it sounds jittery, 2 x 300 ms (0.50 s, 0.117) is the next row.
+//   1.3.0: LATENCY FIRST. Reward latency is the constraint (a 250-350 ms
+//   guideline, Sherlin et al. 2011; in the one controlled EEG study feedback
+//   at 244 ms left lasting change and at 744 ms none, Belinskaia et al.
+//   2020), and the 2 x 400 ms chain took 1.12 s from a step to half the
+//   volume change. Smoothing is now ONE stage whose time constant is a
+//   practitioner setting, `volume_smoothing`, default 100 ms, live: fast by
+//   default, smoother when a trainee finds it jittery. Measured on the
+//   synthetic step and rhythms in tests/, through the Coherence Recorder's
+//   own volume smoother (50 ms up, 300 ms down):
+//
+//     volume_smoothing   first response   halfway   90th-pct change per 100 ms
+//     none                   0.23 s        0.31 s        0.24
+//     100 ms (default)       0.30 s        0.40 s        0.21
+//     150 ms                 0.33 s        0.45 s        0.19
+//     400 ms                 0.44 s        0.63 s        0.12
+//     2 x 400 ms (1.2.0)     0.73 s        1.05 s        0.07
+//
+//   The gate this file replaced, heard as choppy, changed by 0.40-0.45. The
+//   table above remains the measurement on recordings for the fixed chains.
 //
 //   STEEPNESS 6, not the 3 of the SMR files, because an averaged envelope
 //   moves over a narrower span than a raw one. At 2 x 400 ms, 30 / 70 (median of the
@@ -332,7 +340,7 @@ protocol "lowbeta_up_alpha_down_volume" {
       "drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv",
       "theta_lo_hz", "theta_hi_hz",
       "guard_debounce",
-      "chime",
+      "chime", "volume_smoothing",
     ]
   }
 
@@ -369,18 +377,19 @@ protocol "lowbeta_up_alpha_down_volume" {
     ]
   }
 
-  // What the volume reads: each trained band's envelope through one 400 ms
-  // exponential average (two until 1.3.0; see SMOOTHING in the header). The
+  // What the volume reads: each trained band's envelope through one
+  // exponential average of `volume_smoothing` (two of 400 ms until 1.3.0;
+  // see SMOOTHING in the header). The
   // thresholds, their warm-up seeds and the reward all read these, not the
   // raw envelopes, so "above its threshold" means the same thing everywhere.
   derive "up_smooth" {
     from = "up_envelope"
-    pipeline = [ smooth(tau: 400 ms) ]
+    pipeline = [ smooth(tau: volume_smoothing) ]
   }
 
   derive "alpha_smooth" {
     from = "alpha_envelope"
-    pipeline = [ smooth(tau: 400 ms) ]
+    pipeline = [ smooth(tau: volume_smoothing) ]
   }
 
   threshold "up_t" {
@@ -709,6 +718,16 @@ protocol "lowbeta_up_alpha_down_volume" {
     }
 
     // --- Optional chime (see `output`) ---
+    // How much the volume is smoothed (1.3.0): one exponential average on each
+    // trained band. Latency first: 100 ms keeps the first response near
+    // 0.3 s; raise it if a trainee finds the volume jittery (see SMOOTHING).
+    volume_smoothing = duration {
+      default      = 100 ms
+      range        = (20 ms, 800 ms)
+      label        = "Volume smoothing"
+      live_tunable = true
+    }
+
     chime = mode {
       choices = ["off", "on"]
       default = "on"

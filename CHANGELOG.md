@@ -20,10 +20,14 @@
   - **`smr_consolidated` holds its threshold from the warm-up by default**
     (`threshold_style = "baseline"`); an adaptive percentile holds the reward
     rate whatever the brain does. "adaptive" remains a choice.
-  - **The low-beta volume averages once, not twice** (1 x 400 ms): half of a
-    step's change arrives in about 0.6 s instead of 1.12 s, against a
-    250-350 ms guideline; the 90th-percentile change per 100 ms rises from
-    0.086 to about 0.18 (the gate it replaced, heard as choppy, was 0.40-0.45).
+  - **Latency first on the low-beta volume.** One average instead of two of
+    400 ms, its time constant a live setting, `volume_smoothing`, default
+    100 ms: the first response in about 0.30 s and half the change in 0.40 s
+    (through the recorder's own smoother), against 0.73 s and 1.05 s, and a
+    250-350 ms guideline. The volume moves more (90th-percentile change per
+    100 ms about 0.21 against 0.07; the gate it replaced, heard as choppy,
+    was 0.40-0.45); a practitioner raises the setting for a trainee who finds
+    it jittery.
   - Open, not changed: `smr_consolidated`'s 8-12 Hz shoulder still only
     pauses credit. A volume factor on it was tried and withdrawn; it cut the
     tone routinely and let blinks swell it. It needs tuning on recordings.

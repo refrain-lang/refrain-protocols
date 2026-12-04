@@ -1246,7 +1246,8 @@
           "theta_lo_hz",
           "theta_hi_hz",
           "guard_debounce",
-          "chime"
+          "chime",
+          "volume_smoothing"
         ]
       }
     },
