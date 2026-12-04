@@ -60,11 +60,20 @@
 //   repository): 57-65%, against 58-61% for `smr_consolidated`; tone time,
 //   interruptions and guard on-time are identical to its seven-recording
 //   table.
+//
+// 1.2.0 (2026-12-04): follows `smr_consolidated` 1.4.0 -- an autopilot
+//   policy, suggest-only: the reward check is named "smr"; `smr_reward_pct`
+//   (adaptive style) and `smr_threshold_uv` (baseline style) each carry an
+//   `autopilot = ...` knob; an `autopilot { }` block sets a 50-75% target,
+//   2-minute watch and step spacing, and a ceiling and message for every
+//   guard (25% for the 8-12 Hz guard, which is on about 15% of the time by
+//   construction). AUTOPILOT in `smr_consolidated`'s header has the reasons.
+//   The test pins the policy identical in both files.
 
 protocol "smr_consolidated_weighted" {
 
   meta {
-    version           = "1.1.0"
+    version           = "1.2.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own. As `smr_consolidated` 1.3.0.
     chime_min_interval_s = 10
@@ -343,8 +352,11 @@ protocol "smr_consolidated_weighted" {
     // With any tolerance declared, a practitioner turning `reward_dwell`
     // below it would latch the reward permanently on for the rest of the
     // session. Absent, that cannot happen at any setting in the range.
+    // The check is named "smr" so the autopilot policy can address it. A
+    // one-element `all_of` is the same condition; it is the only place
+    // refrain accepts a check name.
     event = dwell(
-      condition: above("smr_envelope", "smr_t"),
+      condition: all_of([above("smr_envelope", "smr_t") as "smr"]),
       duration: reward_dwell
     )
     continuous = sigmoid("smr_envelope" / "smr_t",
@@ -382,6 +394,10 @@ protocol "smr_consolidated_weighted" {
       range        = (15, 70)
       label        = "SMR reward rate"
       live_tunable = true
+      // Autopilot, adaptive style only: the percentile the threshold follows
+      // (40 puts it above the signal 60% of the time). See AUTOPILOT in
+      // `smr_consolidated`'s header.
+      autopilot = fixed_step { fixes = "smr"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "suggest"; only_when = threshold_style == "adaptive"; say = "SMR reward rate" }
     }
 
     // --- Advanced: site ---
@@ -659,7 +675,33 @@ protocol "smr_consolidated_weighted" {
         window     = 60 s
         target_pct = smr_reward_pct
       }
+      // Autopilot, baseline style only: the held line itself, the setting
+      // that is live once the warm-up has seeded it. See AUTOPILOT in
+      // `smr_consolidated`'s header.
+      autopilot = proportional_step { fixes = "smr"; step = 10%; higher_is = "harder"; apply = "suggest"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "SMR threshold" }
     }
+  }
+
+  // Autopilot (refrain docs/AUTOPILOT-AUTHORING.md; see AUTOPILOT in the
+  // header). Suggest-only: nothing here is applied without the practitioner,
+  // and no guard is ever loosened automatically.
+  autopilot {
+    evidence      = "exploratory"
+    citation      = [
+      "Sterman M.B., operant conditioning of the sensorimotor rhythm (protocol)",
+      "Peak Mind practice team 2026: target band, step sizes and guard ceilings from the protocol's design rate and five-minute live runs at Cz (one trainee, baseline style); re-confirm on recorded sessions",
+    ]
+    rationale     = "The design rate (smr_reward_pct 40) puts SMR above its line 60% of the time; reward held 57-65% on seven recordings and SMR was above its line about 60% live, inside the default 50-75%. The 8-12 Hz guard is on about 15% of the time by construction, so its ceiling is 25%, not 15%."
+    reward_target = (50%, 75%)
+    watch         = 2 min
+    between_moves = 2 min
+    tighten_first = ["smr"]
+    emg    = guard { max = 15%; say = "Muscle activity is cutting the tone often. Ask the trainee to unclench the jaw and relax the forehead and neck, then check the electrode is seated and the cable still." }
+    hbeta  = guard { max = 15%; say = "Fast (16-30 Hz) activity is cutting the tone often, usually tension or trying too hard. Ask the trainee to relax and stop straining; check the electrode." }
+    theta  = guard { max = 15%; say = "Large slow (4-7 Hz) bursts are cutting the tone often, usually blinks, eye movement or a moving electrode. Check the electrode and ask the trainee to keep their eyes soft and still." }
+    drowsy = guard { max = 15%; say = "Slow activity has stayed raised for a while: the trainee may be getting drowsy. Check they are alert; a short break may help." }
+    low    = guard { max = 25%; say = "8-12 Hz activity is pausing credit more than usual: the trainee may be zoning out, drowsy or closing their eyes. Check they are alert with eyes open. A lowered 8-12 Hz inhibit rate also makes this guard run more." }
+    eye    = guard { max = 15%; say = "Blinks or eye movements are pausing credit often. Ask the trainee to rest their gaze on one point; check the electrode is not moving." }
   }
 
   // Full staged session: the canonical shape per docs/fork-audit-2026-07.md

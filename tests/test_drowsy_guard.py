@@ -54,6 +54,9 @@ def _without_guard(src: str) -> str:
     src, n = re.subn(r'\n      seed = percentile \{\n        from       = "theta_slow"\n.*?\n      \}',
                      "", src, flags=re.S)
     assert n == 1
+    # ...and its autopilot guard entry (1.4.0), which names the inhibit.
+    src, n = re.subn(r"\n    drowsy +=\s*guard \{[^\n]*\}", "", src)
+    assert n == 1
     return src
 
 

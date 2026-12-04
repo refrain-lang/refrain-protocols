@@ -54,6 +54,11 @@ RUN = (20.0, 8.0, 1.5, 0.5)
 def _without(src: str, block: str) -> str:
     out, n = re.subn(r"\n  " + re.escape(block) + r" \{.*?\n  \}\n", "\n", src, flags=re.S)
     assert n == 1, block
+    if block.startswith("inhibit "):
+        # Its autopilot guard entry (1.4.0) names it, so it goes too.
+        name = block.split('"')[1]
+        out, n = re.subn(r"\n    " + re.escape(name) + r" +=\s*guard \{[^\n]*\}", "", out)
+        assert n == 1, name
     return out
 
 
@@ -90,9 +95,9 @@ def _after_onset(s: dict, seconds: float) -> dict:
     return _window(s, BLINK_AT, BLINK_AT + seconds)
 
 
-def test_version_is_1_3_0():
+def test_version_is_1_4_0():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
-    assert ir["meta"]["version"]["value"] == "1.3.0"
+    assert ir["meta"]["version"]["value"] == "1.4.0"
 
 
 def test_the_threshold_is_held_from_the_warm_up_by_default():
@@ -412,3 +417,19 @@ def test_reward_rate_sets_the_seeded_threshold(backend):
     ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"threshold_style": "baseline"})
     assert_reward_setting_sets_the_seeded_threshold(
         ir, "smr_envelope", "smr_t", "smr_reward_pct", backend)
+
+
+@pytest.mark.parametrize("style,knob", [("adaptive", "smr_reward_pct"),
+                                        ("baseline", "smr_threshold_uv")])
+def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knob):
+    # 1.4.0. The rate only seeds the line in the baseline style, so there
+    # autopilot moves the line. Suggest-only.
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"threshold_style": style})
+    got = {n: c.autopilot for n, c in ir.controls.items() if c.autopilot is not None}
+    assert list(got) == [knob]
+    assert (got[knob].fixes, got[knob].higher_is, got[knob].apply) == ("smr", "harder", "suggest")
+    ap = ir.autopilot
+    assert ap.reward_target == (0.50, 0.75) and ap.phases is None
+    guards = {g.inhibit: g.max_frac for g in ap.guards}
+    assert guards == {"emg": 0.15, "hbeta": 0.15, "theta": 0.15, "drowsy": 0.15,
+                      "low": 0.25, "eye": 0.15}

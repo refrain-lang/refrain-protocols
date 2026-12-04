@@ -10,7 +10,7 @@ alongside this file but does not ship in the library; where this guide says
 
 | Field | Value |
 | --- | --- |
-| Protocol version | 1.0.0 |
+| Protocol version | 1.4.0 |
 | Library status | **Draft - untested as a complete system** |
 | Evidence tag | Exploratory |
 | Default site | Fz, referenced to the amplifier reference |
@@ -315,6 +315,61 @@ had been paused; 20-30 Hz sat at a median 5.5 times its warm-up level and
 the time and let short stretches through about 10 times a minute. Over the
 whole block of that recording the volume was above 0.05 for 33% of the time.
 
+## Autopilot
+
+Since 1.4.0 the protocol carries a Refrain autopilot policy. When a host has
+autopilot turned on, it watches the training block (never the muted warm-up or
+cooldown) and, after 2 minutes of clean signal, may propose one change at a
+time, no more often than every 3 minutes. **Every proposal is a suggestion:**
+the practitioner applies it or not. Autopilot never changes a guard setting.
+
+It moves the setting that is live in the chosen threshold style. In the
+baseline style (the default) the two rates only seed the lines once, at the end
+of the warm-up, so autopilot moves the held lines themselves.
+
+| Control | Threshold style | Step | Limits | Suggest or auto |
+| --- | --- | --- | --- | --- |
+| 13-15 Hz reward rate (`up_reward_pct`) | adaptive | 5 points | 20-50 (above its line 50-80% of the time) | Suggest |
+| 8-12 Hz held-down rate (`alpha_inhibit_rate`) | adaptive | 5 points | 50-80 | Suggest |
+| 13-15 Hz threshold (`up_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 0.1-10 uV (its range) | Suggest |
+| 8-12 Hz threshold (`alpha_threshold_uv`) | baseline | 10% of its value, to 0.1 uV | 1-60 uV (its range) | Suggest |
+
+8-12 Hz is trained down, so a lower 8-12 Hz line, or a lower held-down rate,
+makes it harder.
+
+**What it judges.** The share of clean training time with both bands on the
+rewarded side of their lines (and no guard level over its limit): the
+condition the scoring event and the chime use. The volume has no on and off,
+but this share tracks it: on a synthetic block with 25 pairs of lines it ranked
+with the mean volume almost exactly (Spearman 0.997). It is not the share of
+time the trainee hears sound, which is nearly all of it.
+
+**Target: 45-65%.** The design rates (72% / 75%) put both bands on target about
+54% of the time if they are independent; the scoring event held 39-52% on the
+measured recordings. The library default of 50-75% would call a correctly
+seeded session too strict, and its 75% top lets both bands sit near 87%, where
+the volume is loud nearly all the time.
+
+**Order.** When reward is above the target, the 8-12 Hz line is tightened
+before the 13-15 Hz one: its warm-up line tends to sit above the running level
+(live: 5.46 uV against about 3.9 uV), which leaves alpha barely trained.
+
+**What it cannot see.** It judges one number for two bands. If 13-15 Hz is too
+hard and 8-12 Hz too easy (live: 53% and 87%, together 41%), it eases 13-15 Hz
+and then holds once the joint share is in range, with 8-12 Hz still slack. To
+train 8-12 Hz then, lower its line by hand.
+
+**Guards.** The 20-30 Hz, muscle and drowsiness guards each have a 15% ceiling
+on the share of training time they are on. Over it, autopilot holds and shows
+a plain message (for example "Muscle activity is silencing the sound often. Ask
+the trainee to unclench the jaw and relax the forehead and neck, then check the
+electrode is seated and the cable still.").
+
+**Provenance tier: exploratory.** The target and steps come from this file's
+design rates and one trainee's five-minute live runs at Fz, and need
+re-confirming on recorded sessions. Citations: Sterman (protocol lineage); Peak
+Mind practice team 2026 (autopilot numbers).
+
 ## Practitioner notes
 
 - Expect a volume that sits around a third to a half, rises toward full when
@@ -366,4 +421,8 @@ been shown to have any effect.
 
 ## Revision history
 
+- 1.4.0 (2026-12-04) - an autopilot policy, suggest-only: the two trained
+  checks are named, each band has a rate knob (adaptive style) and a threshold
+  knob (baseline style), target 45-65%, 8-12 Hz tightened first, a message
+  for each guard. See "Autopilot".
 - 1.0.0 - first draft, with the drowsiness guard on by default.

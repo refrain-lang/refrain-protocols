@@ -1,3 +1,10 @@
+// 1.4.0 adds an autopilot policy (refrain docs/AUTOPILOT-AUTHORING.md), so a
+// host's autopilot can propose threshold changes instead of the practitioner
+// hand-tuning: the two trained checks are named ("up", "alpha"), each has a
+// pair of knobs split by threshold style as in `alpha_theta`, and an
+// `autopilot { }` block sets the target, timing, order and guard messages.
+// Every knob only suggests. See AUTOPILOT below. Evidence "exploratory".
+//
 // LOW-BETA UP, ALPHA DOWN - VOLUME. The gate sibling `lowbeta_up_alpha_down`
 // as a continuous volume: 13-15 Hz up, 8-12 Hz down, 20-30 Hz as a guard, one
 // electrode, default site Fz. The gate sibling (a tone switched on and off by
@@ -257,6 +264,61 @@
 // cannot switch an event output, so the chime is its own `dwell_rearm` with one extra term whose
 // limit the mode pins out of reach ("off") or at zero ("on").
 //
+// AUTOPILOT (1.4.0). A Refrain autopilot policy, suggest-only: a host's
+// autopilot proposes, the practitioner applies; nothing here moves on its own
+// and no guard setting is ever moved.
+//   Checks. The two trained conditions of `reward.event` are named "up" and
+//   "alpha"; the three guard levels "hbeta_clear", "emg_clear" and
+//   "drowsy_clear", only so that advice can say which is which.
+//   Knobs, paired by threshold style as `alpha_theta` pairs its own:
+//
+//     style      13-15 Hz ("up")                  8-12 Hz ("alpha")
+//     adaptive   up_reward_pct, 5 points,         alpha_inhibit_rate, 5 points,
+//                  within 20-50                     within 50-80
+//     baseline   up_threshold_uv, 10% of itself,  alpha_threshold_uv, 10% of
+//                  to 0.1 uV, whole range           itself, to 0.1 uV, whole range
+//
+//   In the baseline style the two rates only seed the lines, once, at the end
+//   of the warm-up; after that they move nothing, so autopilot moves the held
+//   lines. 8-12 Hz is trained DOWN: a LOWER alpha line, or a LOWER held-down
+//   rate, is harder (`higher_is = "easier"`; the compiler checks it).
+//   WHAT IT JUDGES. The share of clean (unmuted) training time with every
+//   condition of `reward.event` true: both bands on the rewarded side of their
+//   lines, so both scores above 0.5 (each sigmoid is 0.5 at its line). The
+//   volume has no on and off, but this share is a monotone index of it. On a
+//   synthetic 4-minute block (wandering 13-15 and 8-12 Hz rhythms, Rust
+//   engine) with 25 pairs of lines, each 0.7-1.4 times its envelope's median,
+//   the share and the mean volume ranked alike (Spearman 0.997; median volume
+//   0.995), and every knob moves both the same way. It is NOT the share of
+//   time the trainee hears sound (the volume is above 0.05 nearly all the
+//   time). And it is one number for two bands, so a slack band can hide behind
+//   a hard one: in the live run below 13-15 Hz was above its line 53% of the
+//   time and 8-12 Hz below its own 87%, together 41%. Autopilot eases the
+//   worse band (13-15 Hz) and then, once the joint share is in the band,
+//   holds with 8-12 Hz still slack. A practitioner who wants 8-12 Hz trained
+//   lowers its line by hand.
+//   TARGET 45-65%, not the default 50-75%. The design rates (13-15 Hz above
+//   its line 72% of the time, 8-12 Hz below its own 75%) give 54% together if
+//   the bands are independent; the scoring event held 39-52% on the five
+//   recordings. The default band would call a correctly seeded session too
+//   strict and ease it, and its 75% top lets both bands sit near 87%, where
+//   the volume is loud nearly all the time. 45-65% centres the design point;
+//   65% is about both bands at 80% (the easiest row under DIFFICULTY, median
+//   volume 0.51). Live (Fz, one trainee, baseline style, five minutes): 41%,
+//   so it eases the 13-15 Hz line, the band furthest under its design rate.
+//   ORDER. `tighten_first = ["alpha", "up"]`: above the band, 8-12 Hz is
+//   tightened first, because its warm-up line tends to sit above the running
+//   level (live: 5.46 uV against about 3.9 uV), leaving it barely trained.
+//   TIMING. 2 minutes of clean signal before any judgement, 3 minutes between
+//   moves: in the one 20-minute block, about six moves at most.
+//   GUARDS. hbeta, emg and drowsy each have a 15% ceiling on the share of
+//   training time they are on (live: muscle 3%, the other two about 0%) and a
+//   message in plain words; over it, autopilot holds and shows the message.
+//   No `phases`: the default, every phase whose output is not muted, is the
+//   one block.
+//   Evidence "exploratory": the numbers come from the design rates and one
+//   trainee's five-minute runs, and need re-confirming on recorded sessions.
+//
 // SESSION. 2 min muted warm-up, one 20 min training block, 30 s muted
 // cooldown, as the sibling. Fixed durations. 250 Hz or higher, AC-coupled.
 //
@@ -308,7 +370,7 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.3.0"
+    version           = "1.4.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own (dwell_rearm re-arms only after the
     // condition has been FALSE for a while). See SCORING AND THE CHIME.
@@ -501,13 +563,16 @@ protocol "lowbeta_up_alpha_down_volume" {
     // For scoring only: true while both bands are on the rewarded side of
     // their thresholds and no guard's level is over its limit, with the
     // gate sibling's timing. Nothing sounds on it unless `chime` is on.
+    // The checks are named (1.4.0) so the autopilot policy can address the
+    // two trained bands; the guard levels are named only so advice can say
+    // which is which. Names change no expression (see AUTOPILOT).
     event = dwell(
       condition: all_of([
-        above("up_smooth",          "up_t"),
-        below("alpha_smooth",       "alpha_t"),
-        below("hbeta_guard_level",  "hbeta_guard_t"),
-        below("emg_guard_level",    "emg_guard_t"),
-        below("drowsy_guard_level", "drowsy_guard_t"),
+        above("up_smooth",          "up_t")           as "up",
+        below("alpha_smooth",       "alpha_t")        as "alpha",
+        below("hbeta_guard_level",  "hbeta_guard_t")  as "hbeta_clear",
+        below("emg_guard_level",    "emg_guard_t")    as "emg_clear",
+        below("drowsy_guard_level", "drowsy_guard_t") as "drowsy_clear",
       ]),
       duration: 304 ms,
       tolerance: 300 ms
@@ -549,17 +614,23 @@ protocol "lowbeta_up_alpha_down_volume" {
       label   = "Threshold style"
     }
 
+    // Autopilot on the two rates acts in the adaptive style only (see
+    // AUTOPILOT in the header). `up_reward_pct` is the threshold's
+    // percentile: raising it makes 13-15 Hz harder to clear. Raising
+    // `alpha_inhibit_rate` lifts the 8-12 Hz line, which is EASIER.
     up_reward_pct = percent {
       default      = 28
       range        = (15, 85)
       label        = "13-15 Hz reward rate"
       live_tunable = true
+      autopilot = fixed_step { fixes = "up"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "suggest"; only_when = threshold_style == "adaptive"; say = "13-15 Hz reward rate" }
     }
     alpha_inhibit_rate = percent {
       default      = 75
       range        = (15, 95)
       label        = "8-12 Hz held-down rate"
       live_tunable = true
+      autopilot = fixed_step { fixes = "alpha"; step = 5; higher_is = "easier"; limits = (50, 80); apply = "suggest"; only_when = threshold_style == "adaptive"; say = "8-12 Hz held-down rate" }
     }
 
     site = placement {
@@ -616,6 +687,8 @@ protocol "lowbeta_up_alpha_down_volume" {
         window     = 60 s
         target_pct = up_reward_pct
       }
+      // Autopilot, baseline style only: a higher 13-15 Hz line is harder.
+      autopilot = proportional_step { fixes = "up"; step = 10%; higher_is = "harder"; apply = "suggest"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "13-15 Hz threshold" }
     }
     alpha_threshold_uv = voltage {
       default      = 5.0 uV
@@ -627,6 +700,9 @@ protocol "lowbeta_up_alpha_down_volume" {
         window     = 60 s
         target_pct = alpha_inhibit_rate
       }
+      // Autopilot, baseline style only. 8-12 Hz is trained DOWN, so a LOWER
+      // line is harder: `higher_is = "easier"`.
+      autopilot = proportional_step { fixes = "alpha"; step = 10%; higher_is = "easier"; apply = "suggest"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "8-12 Hz threshold" }
     }
 
     // --- 20-30 Hz guard ---
@@ -742,6 +818,26 @@ protocol "lowbeta_up_alpha_down_volume" {
       label        = "Guard debounce"
       live_tunable = false
     }
+  }
+
+  // Autopilot (refrain docs/AUTOPILOT-AUTHORING.md; see AUTOPILOT in the
+  // header). Suggest-only: nothing here is applied without the practitioner,
+  // and no guard is ever loosened automatically. No `phases`: the default is
+  // every phase whose output is not muted, which is the one block.
+  autopilot {
+    evidence      = "exploratory"
+    citation      = [
+      "Sterman M.B., operant conditioning of the sensorimotor rhythm (protocol lineage; the bands, site and volume are local)",
+      "Peak Mind practice team 2026: target band and step sizes from this file's design rates (72% / 75%) and five-minute live runs at Fz (one trainee, baseline style); re-confirm on recorded sessions",
+    ]
+    rationale     = "The design rates (13-15 Hz above its line 72%, 8-12 Hz below 75%) put both bands on target about 54% of the time, measured 39-52% on recordings: the bottom edge of the default 50-75%, which would ease a correctly seeded session. 45-65% centres that point; 65% is about both bands at 80%. Tighten 8-12 Hz first: its seeded line drifts slack."
+    reward_target = (45%, 65%)
+    watch         = 2 min
+    between_moves = 3 min
+    tighten_first = ["alpha", "up"]
+    hbeta  = guard { max = 15%; say = "Fast (20-30 Hz) activity is silencing the sound often, usually muscle tension or trying too hard. Ask the trainee to relax the jaw, forehead and neck and stop straining; check the electrode." }
+    emg    = guard { max = 15%; say = "Muscle activity is silencing the sound often. Ask the trainee to unclench the jaw and relax the forehead and neck, then check the electrode is seated and the cable still." }
+    drowsy = guard { max = 15%; say = "Slow activity has stayed raised for a while: the trainee may be getting drowsy. Check they are alert; a short break may help." }
   }
 
   session {

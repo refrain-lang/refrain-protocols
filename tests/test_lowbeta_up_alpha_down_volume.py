@@ -268,7 +268,7 @@ def test_visible_settings_are_threshold_style_and_one_rate_per_trained_band():
     adv = text.split("advanced_controls", 1)[1].split("]", 1)[0]
     declared = {
         line.split("=")[0].strip()
-        for line in text.split("controls {", 1)[1].split("session {", 1)[0].splitlines()
+        for line in text.split("controls {", 1)[1].split("\n  autopilot {", 1)[0].splitlines()
         if "= " in line and line.startswith("    ") and not line.startswith("     ")
     }
     visible = {c for c in declared if f'"{c}"' not in adv}
@@ -747,3 +747,29 @@ def test_drowsiness_guard_off_changes_nothing_else(backend):
     # Every stream the guard does not feed is identical on and off.
     for name in ("up_smooth", "alpha_smooth", "up_t", "alpha_t", "hbeta_guard_level"):
         np.testing.assert_array_equal(on[name], off[name], err_msg=name)
+
+
+# --------------------------------------------------------------------------
+# autopilot (1.4.0)
+# --------------------------------------------------------------------------
+@pytest.mark.parametrize("style,knobs", [
+    ("adaptive", {"up_reward_pct": ("up", "harder"), "alpha_inhibit_rate": ("alpha", "easier")}),
+    ("baseline", {"up_threshold_uv": ("up", "harder"), "alpha_threshold_uv": ("alpha", "easier")}),
+])
+def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knobs):
+    # The rates only seed the lines in the baseline style, so there autopilot
+    # moves the lines. 8-12 Hz is trained down: raising its line is easier.
+    ir = _ir(Q21, {"threshold_style": style})
+    got = {n: c.autopilot for n, c in ir.controls.items() if c.autopilot is not None}
+    assert {n: (p.fixes, p.higher_is) for n, p in got.items()} == knobs
+    assert {p.apply for p in got.values()} == {"suggest"}
+
+
+def test_autopilot_block_targets_the_design_rates_and_watches_every_guard():
+    ap = _ir(Q21).autopilot
+    assert ap.evidence == "exploratory"
+    assert ap.reward_target == (0.45, 0.65)
+    assert ap.phases is None
+    assert ap.tighten_first == ("alpha", "up")
+    assert {g.inhibit for g in ap.guards} == {"hbeta", "emg", "drowsy"}
+    assert all(g.say for g in ap.guards)
