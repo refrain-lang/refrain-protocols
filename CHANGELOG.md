@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Changed
+- **`smr_consolidated` 1.3.0 (and `smr_consolidated_weighted` 1.1.0, which
+  follows it) and `lowbeta_up_alpha_down_volume` 1.3.0: the reward strategy,
+  to best practice** (a review of the evidence, 2026-12-03).
+  - **One discrete reward each, at the start of a held success.**
+    `smr_consolidated` gains a chime for an SMR burst held 0.5 s, the dwell
+    `smr_spindle` rewards (it had none: a chime on its de-bounced event would
+    have rung 93 times a minute). The low-beta chime moves from a 3 s hold to
+    0.5 s (Sterman's "all criteria met for .5 s"), and is on by default.
+  - **A minimum interval between chimes, declared in `meta`:**
+    `chime_min_interval_s` (10 s SMR, 20 s low-beta), enforced by the host,
+    because Refrain has no refractory period (`dwell_rearm` re-arms only after
+    the condition has been false). At most 6 and 3 a minute; the low-beta rate
+    stays where the 3 s hold put it after a live session found 11 a minute
+    too many. A host that ignores the field rings at every 0.5 s hold.
+  - **`smr_consolidated` holds its threshold from the warm-up by default**
+    (`threshold_style = "baseline"`); an adaptive percentile holds the reward
+    rate whatever the brain does. "adaptive" remains a choice.
+  - **Latency first on the low-beta volume.** One average instead of two of
+    400 ms, its time constant a live setting, `volume_smoothing`, default
+    100 ms: the first response in about 0.30 s and half the change in 0.40 s
+    (through the recorder's own smoother), against 0.73 s and 1.05 s, and a
+    250-350 ms guideline. The volume moves more (90th-percentile change per
+    100 ms about 0.21 against 0.07; the gate it replaced, heard as choppy,
+    was 0.40-0.45); a practitioner raises the setting for a trainee who finds
+    it jittery.
+  - Open, not changed: `smr_consolidated`'s 8-12 Hz shoulder still only
+    pauses credit. A volume factor on it was tried and withdrawn; it cut the
+    tone routinely and let blinks swell it. It needs tuning on recordings.
+
 ## 0.8.2 — the low-beta chime waits for a held success
 
 ### Changed
