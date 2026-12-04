@@ -6,9 +6,25 @@ on:
   pull_request:
     branches: [main]
 
+# One pin for both jobs. Bumping refrain means changing this line only: the
+# source checkout, the refrain_core wheel and the version check below all
+# follow it.
+env:
+  REFRAIN_VERSION: "0.29.0"
+
 jobs:
+  # Sharded for wall-clock: four jobs, each running every fourth test of the
+  # collected order (tests/conftest.py) across its own four vCPUs. Each shard
+  # prints "N passed, M deselected"; the N's sum to the whole suite.
   validate:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      PYTEST_SHARDS: 4
+      PYTEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,25 +33,54 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: refrain-lang/refrain
-          ref: v0.29.0
+          ref: v${{ env.REFRAIN_VERSION }}
           path: refrain-source
           persist-credentials: false
       - name: Install refrain + dev deps
         run: |
           python -m pip install --upgrade pip
           pip install ./refrain-source
-          pip install pytest jsonschema maturin
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build matching Rust evaluator for parity tests
+          pip install pytest pytest-xdist jsonschema
+      # The parity tests need a Rust evaluator that matches the pinned refrain.
+      # refrain's release workflow builds refrain_core wheels from the same tag
+      # and attaches them to the release; that is also the wheel the Coherence
+      # Recorder installs, so install it rather than rebuilding it every run.
+      # If a release ever lacks the Linux wheel, fall back to building it from
+      # the checked-out source with maturin, as this step used to.
+      - name: Install matching Rust evaluator for parity tests
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          maturin build --release -m refrain-source/refrain-core/Cargo.toml --out dist
+          set -eu
+          if gh release download "v$REFRAIN_VERSION" -R refrain-lang/refrain \
+               -p "refrain_core-$REFRAIN_VERSION-*manylinux*x86_64*.whl" -D dist; then
+            echo "Installing the release's prebuilt refrain_core wheel"
+          else
+            echo "::warning::No prebuilt refrain_core wheel on refrain v$REFRAIN_VERSION; building it"
+            pip install maturin
+            maturin build --release -m refrain-source/refrain-core/Cargo.toml --out dist
+          fi
           pip install dist/refrain_core*.whl
+      - name: Check the evaluators match the pin
+        run: |
+          python - <<'PY'
+          import importlib.metadata as m, os
+          want = os.environ["REFRAIN_VERSION"]
+          for dist in ("refrain", "refrain_core"):
+              got = m.version(dist)
+              print(f"{dist} {got}")
+              assert got == want, f"{dist} is {got}, but CI pins refrain {want}"
+          PY
       - name: Rebuild catalog (must match committed)
         run: |
           python tools/build_catalog.py
           git diff --exit-code catalog.json || (echo "::error::catalog.json is stale — run tools/build_catalog.py and commit" && exit 1)
+      # -n auto: one worker per vCPU (4 on ubuntu-latest). The suite is
+      # independent per test; --dist worksteal keeps the workers busy when a
+      # few long protocol replays land on the same one. --durations lists the
+      # slowest tests, to rebalance from if one shard falls behind.
       - name: Validate (parse + meta schema + catalog)
-        run: pytest -q tests/
+        run: pytest -q -n auto --dist worksteal --durations=15 tests/
 
   # Behavioural gate. `validate` proves each protocol parses and carries valid
   # metadata; this proves the engine actually behaves as the protocol claims.
@@ -53,8 +98,22 @@ jobs:
   # v0.14.0 the corpus fuzzes 26/38 with 0 violations, and the 12 skips are
   # coverage gaps in the fuzzer (composite-signal and coherence rewards
   # mostly), not failures here.
+  #
+  # Sharded for wall-clock: each shard fuzzes every SHARDS-th protocol of the
+  # sorted corpus, with the same seed and amp choice as one run over all of
+  # them. The fuzzer seeds each protocol on its own (refrain.fuzz.runner
+  # passes `seed` per protocol), so a protocol's outcome does not depend on
+  # which other files share its run, and the command above still reproduces
+  # it. Each shard prints its own coverage report.
   fuzz:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    env:
+      SHARDS: 6
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,7 +122,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: refrain-lang/refrain
-          ref: v0.29.0
+          ref: v${{ env.REFRAIN_VERSION }}
           path: refrain-source
           persist-credentials: false
       - name: Install refrain
@@ -77,15 +136,18 @@ jobs:
           # so every amp-reading protocol resolves. (A consumer amp like BrainBit
           # can't host all sites — that's WOR-163's full-amp matrix, not this gate.)
           AMP="$(python -c 'import refrain,os;print(os.path.join(os.path.dirname(refrain.__file__),"amp_profiles","q21.json"))')"
+          # This shard's protocols: every SHARDS-th file of the sorted corpus.
+          MINE="$(find protocols -name '*.refrain' | LC_ALL=C sort | awk -v n="$SHARDS" -v k="$SHARD" '(NR - 1) % n == k')"
+          echo "Shard $SHARD of $SHARDS:"; echo "$MINE"
           # Literal protocols (no amp.<field> reference) — resolve at amp=None.
           # The [a-z_] after the dot avoids matching prose like "...research amp.".
-          LITERAL="$(grep -rLE --include='*.refrain' '\bamp\.[a-z_]' protocols || true)"
+          LITERAL="$(grep -LE '\bamp\.[a-z_]' $MINE || true)"
           if [ -n "$LITERAL" ]; then
             echo "Fuzzing literal protocols at amp=None"
             refrain fuzz $LITERAL --library lib --seed 42
           fi
           # Amp-reading protocols — resolve against the research-grade amp above.
-          READERS="$(grep -rlE --include='*.refrain' '\bamp\.[a-z_]' protocols || true)"
+          READERS="$(grep -lE '\bamp\.[a-z_]' $MINE || true)"
           if [ -n "$READERS" ]; then
             echo "Fuzzing amp-reading protocols with --amp q21"
             refrain fuzz $READERS --library lib --amp "$AMP" --seed 42

@@ -62,7 +62,7 @@ def _amp_for(path: Path):
 def test_the_rust_backend_is_actually_being_exercised():
     """A skipped Rust gate is worse than no Rust gate, so say when it is skipped.
 
-    CI builds the wheel with maturin before running the suite
+    CI installs the matching refrain_core wheel before running the suite
     (.github/workflows/ci.yml), so the skip below must never apply there. A
     developer without a local Rust toolchain gets the skip and a reason; CI
     gets a failure if the wheel went missing, rather than a quietly green run
@@ -71,7 +71,7 @@ def test_the_rust_backend_is_actually_being_exercised():
     if os.environ.get("CI"):
         assert _RUST_AVAILABLE, (
             "refrain_core is not importable under CI, so every rust-backend case "
-            "below skipped. CI builds the wheel with maturin — check that step."
+            "below skipped. CI installs the wheel before the suite — check that step."
         )
     elif not _RUST_AVAILABLE:
         pytest.skip("refrain_core wheel not built in this environment")
