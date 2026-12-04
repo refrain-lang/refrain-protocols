@@ -90,9 +90,48 @@ def _after_onset(s: dict, seconds: float) -> dict:
     return _window(s, BLINK_AT, BLINK_AT + seconds)
 
 
-def test_version_is_1_2_0():
+def test_version_is_1_3_0():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
-    assert ir["meta"]["version"]["value"] == "1.2.0"
+    assert ir["meta"]["version"]["value"] == "1.3.0"
+
+
+def test_the_threshold_is_held_from_the_warm_up_by_default():
+    # 1.3.0: an adaptive percentile keeps the reward rate whatever the brain
+    # does, so it rewards without learning; held is the default, adaptive a choice.
+    held = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
+    assert held["thresholds"]["smr_t"]["threshold_call"]["callee"] == "absolute"
+    adaptive = ir_to_json_obj(
+        resolve(refrain.parse_file(str(PATH)), Q21, bindings={"threshold_style": "adaptive"})
+    )
+    assert adaptive["thresholds"]["smr_t"]["threshold_call"]["callee"] == "percentile"
+
+
+def test_the_one_discrete_reward_is_an_smr_burst_held_half_a_second():
+    ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
+    chime = ir["output"]["audio_chime"]
+    assert chime["callee"] == "dwell"
+    args = {a["name"]: a["value"] for a in chime["args"]}
+    cond = args["condition"]
+    assert cond["callee"] == "above"
+    assert [a["value"]["target"] for a in cond["args"]] == ["derive/smr_envelope", "threshold/smr_t"]
+    assert args["duration"]["value"] == 500.0 and args["duration"]["unit"] == "ms"
+    assert args["tolerance"]["value"] == 120.0
+    # Refrain has no refractory period, so the host spaces the chimes.
+    assert ir["meta"]["chime_min_interval_s"]["value"] == 10.0
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test_each_sustained_burst_chimes_once(backend):
+    # SMR above its held threshold for 20 s, down for 5 s, up again: one chime
+    # for each stretch, not one per crossing and not a stream through the hold.
+    x = _signal([WARMUP, RUN, (5.0, 1.0, 1.5, 0.5), RUN])
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"artifact_guard": "off"})
+    s = _run(ir, x, backend)
+    chime = np.asarray(s["output/audio_chime"], dtype=float) > 0
+    onsets = np.flatnonzero(np.diff(chime.astype(int)) == 1) / FS
+    assert len(onsets) == 2, onsets
+    assert WARMUP_S < onsets[0] < WARMUP_S + 20.0
+    assert WARMUP_S + 25.0 < onsets[1] < WARMUP_S + 45.0
 
 
 def test_eye_guard_block_is_the_same_as_theta_down():

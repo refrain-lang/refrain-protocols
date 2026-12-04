@@ -48,9 +48,9 @@ the neighbouring band, relative to its reading in its own band: 13 Hz read by
 10 Hz, -27.5 dB (4%). These figures were measured for the gate, whose
 envelopes these are.
 
-Each trained band's envelope then goes through two 400 ms exponential averages
-in a row (`up_smooth`, `alpha_smooth`). Everything that decides the volume
-reads those averaged envelopes:
+Each trained band's envelope then goes through one 400 ms exponential average
+(`up_smooth`, `alpha_smooth`; two in a row until 1.3.0). Everything that
+decides the volume reads those averaged envelopes:
 
 ```
 up score    = sigmoid(up_smooth / up_t,       midpoint 1, steepness 6)
@@ -89,7 +89,12 @@ averaging, the product of the two scores changed by 0.6 between samples taken
 
 More averaging means a steadier volume, a narrower range and a longer delay.
 2 x 400 ms is the shortest that keeps the 90th-percentile change under 0.10 on
-every recording.
+every recording, and was the choice until 1.3.0. 1.3.0 takes the 1 x 400 ms
+row: 0.28 s of added delay instead of 0.67 s, for a change of 0.18 instead of
+0.086. Reward latency is the better-evidenced of the two (a 250-350 ms
+guideline, Sherlin et al. 2011; no lasting effect at 744 ms, Belinskaia et al.
+2020), and the gate this replaced, heard as choppy, changed by 0.40-0.45. If
+it sounds jittery in a session, 2 x 300 ms (0.50 s, 0.117) is the next row.
 
 From a step in both bands at once to the volume reaching half its change
 (synthetic signal, through the recorder's input filters): 1.12 s rising,
@@ -210,16 +215,20 @@ volume under the trainee's own music.
 `audio_timbre`, always (since 1.1.0): the down score on its own, 0 to 1 -- near
 1 with 8-12 Hz well below its threshold, 0.5 at it, toward 0 above. The volume
 is both scores multiplied, so it cannot tell the trainee which band is off
-target; this can. In the Coherence Recorder's warm voice it sets the
-brightness, so too much 8-12 Hz veils the sound while the volume still follows
-both bands. A host without such a voice ignores it.
+target; this can. In the Coherence Recorder's warm voice it muffles the
+sound, so too much 8-12 Hz veils it while the volume still follows both
+bands. A host without such a voice ignores it.
 
-`audio_chime`, only when `chime` is "on": one chime each time both bands have
-stayed on target (the scoring condition below) for 3 s, and not again until that
-condition has been false for 1 s. Before 1.2.0 it chimed the moment both bands
-came on target: 9.5-10.7 a minute on the recordings measured, and about 11 a
-minute in a live session, which was too frequent to bear. The 3 s hold gives
-about 2.5 a minute on that session, and a chime now marks a held success.
+`audio_chime`, on by default since 1.3.0 (`chime = "off"` silences it): one
+chime each time both bands have stayed on target (the scoring condition below)
+for 0.5 s, not again until that condition has been false for 1 s, and at least
+20 s after the last one (`chime_min_interval_s` in `meta`, enforced by the
+host, since Refrain has no refractory period of its own): at most 3 a minute.
+Before 1.2.0 it chimed the moment both bands came on target: 9.5-10.7 a minute
+on the recordings measured, and about 11 a minute in a live session, which was
+too frequent to bear. 1.2.0 made it wait for a 3 s hold, about 2.5 a minute;
+1.3.0 keeps that rate but rings at the start of the hold, 0.5 s in (Sterman's
+criterion), rather than 3 s after the burst that earned it.
 
 `reward.event` is for session statistics. It is true while both averaged bands
 are on the rewarded side of their thresholds and no guard's level is over
@@ -253,7 +262,7 @@ under Advanced.
 | `drowsy_guard_uv` | 5.0 uV | 0.5-60 | yes | That warm-up level, seeded |
 | `theta_lo_hz` `theta_hi_hz` | 5, 8 Hz | 1-45 | no | Drowsiness band edges |
 | `guard_debounce` | 100 ms | 4-300 | no | How long a guard's level must stay over its limit before it mutes |
-| `chime` | off | off / on | no | Chime when both bands stay on target for 3 s |
+| `chime` | on | off / on | no | Chime when both bands stay on target for 0.5 s (at most one per 20 s) |
 
 Band edges bake into the filters when the protocol resolves; changing them needs
 a restart.

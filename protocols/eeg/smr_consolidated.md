@@ -4,14 +4,14 @@ Companion guide for `smr_consolidated.refrain`.
 
 ## Status
 
-- Version 1.2.0, `status = "draft"`, evidence tier `exploratory`.
+- Version 1.3.0, `status = "draft"`, evidence tier `exploratory`.
 - Needs Refrain 0.28 or later (the session's repeating blocks). A host on
   an older engine cannot load it.
 - Untested in training: no one has trained on this version. What is
   established is how the protocol behaves on recordings and synthetic
   signals, not any effect of training.
-- 1.2.0 changes what an existing user hears: see "Revision history" below
-  and `CHANGELOG.md`.
+- 1.3.0 changes what an existing user hears (a chime, held thresholds), as
+  1.2.0 did: see "Revision history" below and `CHANGELOG.md`.
 
 ## Purpose
 
@@ -29,9 +29,10 @@ than SMR - muscle, fast arousal activity, large slow activity.
 - SMR reading: a 12-16 Hz envelope with a declared delay of 320 ms
   (`smr_latency`). (`smr_consolidated_weighted` is the same protocol with a
   faster, 200 ms reading.)
-- Threshold: a 2-minute rolling percentile of the trainee's own SMR by
-  default (`threshold_style = "adaptive"`), or a level held from the warm-up
-  (`"baseline"`).
+- Threshold: a level held from the warm-up by default (`threshold_style =
+  "baseline"`, since 1.3.0), or a 2-minute rolling percentile of the
+  trainee's own SMR (`"adaptive"`). An adaptive threshold keeps the reward
+  rate whatever the brain does, so it can reward without learning.
 - Reward: credited whenever SMR is over threshold (a 4 ms de-bounce, no
   duration criterion).
 - Guards (each described below): muscle, high-beta, theta, 8-12 Hz, eye
@@ -48,9 +49,18 @@ than SMR - muscle, fast arousal activity, large slow activity.
 
 ## Feedback
 
-One continuous tone (`audio_gain`), louder as SMR rises over its threshold.
-There is no chime. When a guard cuts the tone it goes silent; when it lets go
-the tone comes back (after a 200 ms release).
+One continuous tone (`audio_gain`), louder as SMR rises over its threshold,
+and one discrete reward (`audio_chime`, since 1.3.0): a chime when SMR has
+stayed over its threshold for 0.5 s, the burst `smr_spindle` rewards. The
+host keeps chimes at least 10 s apart (`chime_min_interval_s` in `meta`;
+Refrain has no refractory period of its own), so at most 6 a minute. When a
+guard cuts the tone it goes silent, and a muted burst does not chime; when the
+guard lets go the tone comes back (after a 200 ms release).
+
+Open, not changed in 1.3.0: the 8-12 Hz shoulder only pauses credit, so
+alpha/mu leaking into the SMR band can still make the tone louder. A volume
+factor on the shoulder was tried and withdrawn (see the protocol header); it
+needs tuning on recordings.
 
 What each guard does, in plain words:
 
@@ -178,6 +188,9 @@ of training.
 
 ## Revision history
 
+- 1.3.0 (2026-12-03): thresholds held from the warm-up by default; a chime for
+  an SMR burst held 0.5 s, at most one per 10 s (host-enforced). See
+  `CHANGELOG.md`.
 - 1.2.0 (2026-11-30): theta guard now cuts the tone; guard limits held from
   the warm-up by default; muscle guard on 65-100 Hz, smoothed; high-beta and
   theta debounced; eye-movement guard added (on); drowsiness guard added

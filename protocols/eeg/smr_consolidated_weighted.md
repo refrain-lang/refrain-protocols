@@ -4,7 +4,7 @@ Companion guide for `smr_consolidated_weighted.refrain`.
 
 ## Status
 
-- Version 1.0.0, `status = "draft"`, evidence tier `exploratory`.
+- Version 1.1.0, `status = "draft"`, evidence tier `exploratory`.
 - Needs Refrain 0.28 or later (the session's repeating blocks). A host on
   an older engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
@@ -45,8 +45,10 @@ limits), then `block_count` blocks of `block_len` (default 4 x 5 min) with
 
 ## Feedback
 
-One continuous tone (`audio_gain`), louder as SMR rises over its threshold. No
-chime. Guards that cut the tone silence it; the 8-12 Hz guard and the eye guard
+One continuous tone (`audio_gain`), louder as SMR rises over its threshold,
+and a chime for an SMR burst held 0.5 s, at most one per 10 s (since 1.1.0,
+as `smr_consolidated` 1.3.0; the host keeps the interval). The threshold is
+held from the warm-up by default. Guards that cut the tone silence it; the 8-12 Hz guard and the eye guard
 only pause reward credit.
 
 ## Controls
@@ -138,5 +140,8 @@ benefit.
 
 ## Revision history
 
+- 1.1.0 (2026-12-03): follows `smr_consolidated` 1.3.0 - thresholds held from
+  the warm-up by default; a chime for an SMR burst held 0.5 s, at most one per
+  10 s (host-enforced).
 - 1.0.0 (2026-11-30): first version - `smr_consolidated` 1.2.0 with the SMR
   reading on the weighted envelope at 200 ms.

@@ -30,11 +30,12 @@
 //   The volume cannot say WHICH band is off target. `audio_timbre` carries the
 //   down score on its own, so a host that can vary the sound's character as
 //   well as its level can let the trainee hear the two apart: the Coherence
-//   Recorder's warm voice takes its brightness from it, so too much 8-12 Hz
-//   veils the sound (darker, softer) while the volume still follows both. A
+//   Recorder's warm voice muffles with it, so too much 8-12 Hz veils the
+//   sound while the volume still follows both. A
 //   host without such a voice ignores the channel; nothing else changes, and
 //   `audio_gain` and the scoring event are exactly as in 1.0.0. (The chime
-//   waits longer since 1.2.0; see SCORING AND THE CHIME.)
+//   changed in 1.2.0 and 1.3.0, and 1.3.0 averages once, not twice; see
+//   SCORING AND THE CHIME and SMOOTHING.)
 //
 // SMOOTHING. The scores do not read the raw envelopes. Each trained band's
 // envelope goes through two 400 ms exponential averages in a row (`up_smooth`,
@@ -67,6 +68,18 @@
 //   measured, the two orders came out close (recording 1, 2 x 400 ms, 90th-
 //   percentile change over the 10th-to-90th percentile span: smoothed product
 //   0.038 over 0.35; smoothed envelopes 0.067 over 0.51).
+//
+//   1.3.0 moves to ONE 400 ms stage (the table's 1 x 400 ms row): 0.28 s of
+//   added delay instead of 0.67, for a 90th-percentile change of 0.18 per
+//   100 ms instead of 0.086. The design note's latency review put the 2 x
+//   400 ms chain at 1.12 s from a step to half the volume change, against a
+//   250-350 ms guideline for reward latency (Sherlin et al. 2011) and the one
+//   controlled EEG study, where feedback delayed to 744 ms left no lasting
+//   effect (Belinskaia et al. 2020). The gate this file replaced, heard as
+//   choppy, changed by 0.40-0.45 per 100 ms; 0.18 is under half of that, and
+//   the recorder's 300 ms release takes the edge off every fall. Reward
+//   latency is the better-evidenced of the two. Not yet heard in a session:
+//   if it sounds jittery, 2 x 300 ms (0.50 s, 0.117) is the next row.
 //
 //   STEEPNESS 6, not the 3 of the SMR files, because an averaged envelope
 //   moves over a narrower span than a raw one. At 2 x 400 ms, 30 / 70 (median of the
@@ -215,14 +228,23 @@
 // SCORING AND THE CHIME. `reward.event` is for statistics: true while both
 // averaged bands are on the rewarded side of their thresholds and no
 // guard's level is over its limit, with the sibling's timing (304 ms to
-// start, dips up to 300 ms forgiven). It held 39-52% of the block. Nothing
-// sounds on it by default. `chime = "on"` adds one chime each time that
-// condition has held for 3 s, and not again until it has been false for 1 s.
+// start, dips up to 300 ms forgiven). It held 39-52% of the block (at 1.2.0's
+// smoothing). The chime -- on by default since 1.3.0, `chime = "off"` to
+// silence it -- sounds once the same condition has held for 0.5 s, and not
+// again until it has been false for 1 s and at least 20 s have passed.
 // Until 1.2.0 it chimed as soon as the condition came true (304 ms): 9.5-10.7
 // a minute on these recordings, and about 11 a minute in a live session on
 // 2026-12-03, where the trainee's practitioner found it too frequent to bear.
 // Replaying that session's block, a 3 s hold gives about 2.5 a minute (2 s
 // about 4, 1 s about 7), and a chime now means "held it", not "touched it".
+//
+// 1.3.0 keeps that rate and moves the chime to the start of the hold: 0.5 s
+// held (Sterman's original criterion, "all criteria met for .5 s"; Sherlin
+// et al. 2011 argue for 0.25-0.5 s), and then no chime for at least 20 s
+// (`chime_min_interval_s`, enforced by the host): at most 3 a minute. A 3 s
+// hold rewarded the rare long stretch, three seconds after the burst that
+// earned it. It is also on by default now, as the protocol's one discrete
+// reward; a host's own held-reward sounds should not add a second.
 // The scoring event keeps 304 ms: it is statistics, not a sound. A mode
 // cannot switch an event output, so the chime is its own `dwell_rearm` with one extra term whose
 // limit the mode pins out of reach ("off") or at zero ("on").
@@ -278,7 +300,11 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.2.0"
+    version           = "1.3.0"
+    // The fewest seconds between two chimes, which the host enforces: Refrain
+    // has no refractory period of its own (dwell_rearm re-arms only after the
+    // condition has been FALSE for a while). See SCORING AND THE CHIME.
+    chime_min_interval_s = 20
     evidence          = "exploratory"
     description       = "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it"
     title             = "Low-beta up, alpha down"
@@ -343,18 +369,18 @@ protocol "lowbeta_up_alpha_down_volume" {
     ]
   }
 
-  // What the volume reads: each trained band's envelope through two 400 ms
-  // exponential averages in a row (see SMOOTHING in the header). The
+  // What the volume reads: each trained band's envelope through one 400 ms
+  // exponential average (two until 1.3.0; see SMOOTHING in the header). The
   // thresholds, their warm-up seeds and the reward all read these, not the
   // raw envelopes, so "above its threshold" means the same thing everywhere.
   derive "up_smooth" {
     from = "up_envelope"
-    pipeline = [ smooth(tau: 400 ms), smooth(tau: 400 ms) ]
+    pipeline = [ smooth(tau: 400 ms) ]
   }
 
   derive "alpha_smooth" {
     from = "alpha_envelope"
-    pipeline = [ smooth(tau: 400 ms), smooth(tau: 400 ms) ]
+    pipeline = [ smooth(tau: 400 ms) ]
   }
 
   threshold "up_t" {
@@ -488,9 +514,10 @@ protocol "lowbeta_up_alpha_down_volume" {
     // The down score alone (see WHAT IT DOES): 1 with 8-12 Hz well below its
     // threshold, 0.5 at it, toward 0 above. Muted with every other output.
     audio_timbre = sigmoid("alpha_t" / "alpha_smooth", midpoint: 1.0, steepness: 6)
-    // Silent unless `chime` is "on": one chime each time the scoring
-    // condition has held for 3 s, and not again until it has been false for
-    // 1 s. (304 ms until 1.2.0, which rang about every 6 s; see the header.)
+    // The one discrete reward (on by default since 1.3.0): a chime once the
+    // scoring condition has held for 0.5 s, and not again until it has been
+    // false for 1 s. The host spaces chimes at least `chime_min_interval_s`
+    // apart (meta): see SCORING AND THE CHIME in the header.
     audio_chime = dwell_rearm(
       condition: all_of([
         above("up_smooth",          "up_t"),
@@ -500,7 +527,7 @@ protocol "lowbeta_up_alpha_down_volume" {
         below("drowsy_guard_level", "drowsy_guard_t"),
         above("up_smooth",          "chime_gate_t"),
       ]),
-      duration: 3 s,
+      duration: 500 ms,
       rearm: 1 s,
       tolerance: 300 ms
     )
@@ -684,8 +711,8 @@ protocol "lowbeta_up_alpha_down_volume" {
     // --- Optional chime (see `output`) ---
     chime = mode {
       choices = ["off", "on"]
-      default = "off"
-      label   = "Chime when both bands stay on target for 3 s"
+      default = "on"
+      label   = "Chime when both bands stay on target"
     }
 
     // How long a guard's level must stay over its limit before the mute

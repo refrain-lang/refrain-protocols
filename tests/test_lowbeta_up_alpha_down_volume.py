@@ -56,7 +56,7 @@ ENVELOPES = {
     "alpha_envelope": ((8.0, 12.0), 256.0),
     "high_beta_envelope": ((20.0, 30.0), 100.0),
 }
-SMOOTH_MS = [400.0, 400.0]     # two exponential averages in a row, each trained band
+SMOOTH_MS = [400.0]            # one exponential average, each trained band (two until 1.3.0)
 STEEPNESS = 6.0                # of both scores
 DEBOUNCE = int(0.100 * FS)     # samples a guard's level must stay over its limit
 RELEASE = int(0.200 * FS)      # samples the mute outlasts the excursion
@@ -227,7 +227,7 @@ def _smooth_chain(expr: dict) -> tuple[list[float], str]:
     return taus[::-1], expr["target"]
 
 
-def test_each_trained_band_is_averaged_twice_before_anything_reads_it():
+def test_each_trained_band_is_averaged_once_before_anything_reads_it():
     ir = _json()
     for smooth, envelope in (("up_smooth", "up_envelope"), ("alpha_smooth", "alpha_envelope")):
         taus, source = _smooth_chain(ir["derives"][smooth]["expression"])
@@ -425,23 +425,27 @@ def test_muscle_guard_is_off_by_default_and_mutes_when_switched_on(backend):
 # --------------------------------------------------------------------------
 # the smoothing
 # --------------------------------------------------------------------------
-def test_volume_moves_at_most_a_tenth_per_tenth_of_a_second_nine_times_in_ten():
+def test_volume_moves_at_most_a_fifth_per_tenth_of_a_second_nine_times_in_ten():
     # Two wandering rhythms with the same statistics through the warm-up and
-    # the block, thresholds where the warm-up seeds them. The header's target:
-    # the 90th percentile of the change between samples taken every 100 ms is at
-    # most 0.10, while the volume still uses most of its range.
+    # the block, thresholds where the warm-up seeds them. The 90th percentile
+    # of the change between samples taken every 100 ms is at most 0.20, while
+    # the volume still uses most of its range. 1.3.0 traded this from 0.10
+    # (two 400 ms averages) for latency: one average measured 0.18 on the
+    # recordings in the header, and the gate it replaced, heard as choppy,
+    # changed by 0.40-0.45.
     for seed in (11, 12, 13):
         x = _rhythms(WARMUP_S + 180.0, seed=seed)
         s, start, _ = _run(x[WARMUP_S * FS:], warm=x[: WARMUP_S * FS], pins=None)
         g = s["output/audio_gain"][start + 2 * FS:]
         change = np.abs(np.diff(g[:: FS // 10]))
-        assert np.percentile(change, 90) <= 0.10, (seed, np.percentile(change, 90))
+        assert np.percentile(change, 90) <= 0.20, (seed, np.percentile(change, 90))
         p10, p90 = np.percentile(g, [10, 90])
         assert p10 < 0.2 and p90 > 0.6, (seed, p10, p90)
 
 
-def test_a_sustained_change_in_both_bands_reaches_the_volume_within_about_a_second():
-    # Both bands off target, then both on target at once and held.
+def test_a_sustained_change_in_both_bands_reaches_half_the_volume_in_under_0_75_s():
+    # Both bands off target, then both on target at once and held. Two 400 ms
+    # averages took 0.6-1.1 s here (1.12 s on recordings); one takes about 0.6.
     block = np.concatenate([_signal(15.0, [(14.0, 1.0), (10.0, 9.0)], seed=1),
                             _signal(15.0, [(14.0, 4.0), (10.0, 3.0)], seed=2)])
     s, start, _ = _run(block)
@@ -449,7 +453,7 @@ def test_a_sustained_change_in_both_bands_reaches_the_volume_within_about_a_seco
     before, after = g[10 * FS: 15 * FS].mean(), g[-5 * FS:].mean()
     assert before < 0.05 and after > 0.9
     half = int(np.argmax(g[15 * FS:] >= (before + after) / 2.0)) / FS
-    assert 0.6 <= half <= 1.1, half
+    assert 0.3 <= half <= 0.75, half
 
 
 # --------------------------------------------------------------------------
@@ -519,10 +523,10 @@ def _on_off_block():
                            for k in range(5) for tones in (ON, [(14.0, 0.8), (10.0, 2.0)])])
 
 
-#: The chime waits for both bands to stay on target for 3 s; the scoring event
-#: comes true after 304 ms of the same condition. So a chime lands this many
-#: samples after the scoring event's onset (give or take one host chunk).
-CHIME_HOLD_S = 3.0
+#: The chime waits for both bands to stay on target for 0.5 s; the scoring
+#: event comes true after 304 ms of the same condition. So a chime lands this
+#: many samples after the scoring event's onset (give or take one host chunk).
+CHIME_HOLD_S = 0.5
 CHIME_LAG = round((CHIME_HOLD_S - 0.304) * FS)
 
 
@@ -531,33 +535,23 @@ def _lands_after_its_onset(events, onsets):
         abs(t - (o + CHIME_LAG)) <= FS // 10 for (t, _), o in zip(events, onsets))
 
 
-def test_the_chime_waits_three_seconds_on_target():
+def test_the_chime_waits_half_a_second_on_target_and_is_spaced_by_the_host():
     ev = _named(_json()["output"]["audio_chime"])
     assert _ms(ev["duration"]) == CHIME_HOLD_S * 1000
+    # Refrain has no refractory period; the host keeps chimes 20 s apart.
+    assert _json()["meta"]["chime_min_interval_s"]["value"] == 20.0
 
 
 @pytest.mark.parametrize("backend", _backends())
-def test_no_chime_by_default_and_one_per_sustained_hold_when_switched_on(backend):
-    _, _, events = _run(_on_off_block(), backend=backend)
+def test_one_chime_per_sustained_hold_by_default_and_none_when_switched_off(backend):
+    _, _, events = _run(_on_off_block(), backend=backend, bindings={"chime": "off"})
     assert events == []
-    s, start, events = _run(_on_off_block(), backend=backend, bindings={"chime": "on"})
+    s, start, events = _run(_on_off_block(), backend=backend)
     assert [c for _, c in events] == ["audio_chime"] * 5, events
-    # Each lands 3 s into its hold (the event's state in the first chunk of the
-    # block predates the pinned thresholds; skip it).
+    # Each lands 0.5 s into its hold (the event's state in the first chunk of
+    # the block predates the pinned thresholds; skip it).
     onsets = [start + a for a, _ in _runs(s["reward.event.holds"][start:] > 0) if a > FS // 10]
     assert _lands_after_its_onset(events, onsets), (events, onsets)
-
-
-def test_a_hold_shorter_than_three_seconds_does_not_chime():
-    # On target for 2 s, five times, with long gaps: the scoring event comes
-    # true every time, the chime never does. This is what stopped it ringing
-    # every few seconds as both bands flick on and off target.
-    off = [(14.0, 0.8), (10.0, 2.0)]
-    block = np.concatenate([_signal(d, tones, seed=k) for k, (d, tones) in enumerate(
-        [(1.0, off)] + [(2.0, ON), (4.0, off)] * 5)])
-    s, start, events = _run(block, bindings={"chime": "on"})
-    assert len(_runs(s["reward.event.holds"][start + FS // 2:] > 0)) == 5
-    assert events == [], events
 
 
 def test_the_chime_does_not_repeat_until_the_condition_has_been_false_for_a_second():
@@ -566,7 +560,7 @@ def test_the_chime_does_not_repeat_until_the_condition_has_been_false_for_a_seco
     off = [(14.0, 0.2), (10.0, 2.0)]
     block = np.concatenate([_signal(d, tones, seed=k) for k, (d, tones) in enumerate(
         [(1.0, off), (6.0, ON), (1.0, off), (6.0, ON), (6.0, off), (6.0, ON)])])
-    s, start, events = _run(block, bindings={"chime": "on"})
+    s, start, events = _run(block)
     held = s["reward.event.holds"][start + FS // 2:] > 0
     onsets = [start + FS // 2 + a for a, _ in _runs(held)]
     gaps = [n for _, n in _runs(~held)][1:]      # the two stretches between the three
