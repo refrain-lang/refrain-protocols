@@ -37,7 +37,8 @@
 //     The other three delays are literals in their `band_envelope` calls,
 //     each at or above its own band's floor, 1000 / bandwidth ms:
 //         theta     4-7  Hz  floor 334 ms   declared 340 ms
-//         low band  8-12 Hz  floor 250 ms   declared 320 ms
+//         low band  8-10 Hz  floor 250 ms   declared 320 ms (weighted
+//                                                  design, since 1.2.0)
 //         high-beta 16-30 Hz floor  72 ms   declared 320 ms (for stability,
 //                                                            see below)
 //     HAZARD, and nothing in the stack catches it: NARROWING a band raises
@@ -52,9 +53,10 @@
 //     (1 Hz, 45 Hz) ranges, inherited from smr.refrain, so `lo > hi` and a
 //     0.5 Hz band are both reachable. If the band becomes narrowable in
 //     earnest, the floor has to be enforced at resolve time, not here.
-//   - A new LOW-BAND (8-12 Hz) inhibit. The alpha shoulder sits directly
-//     below the SMR band and leaks into it; the reward is withheld while that
-//     rhythm is high, so alpha/mu activity is not rewarded as spindle.
+//   - A new LOW-BAND inhibit (8-12 Hz until 1.2.0, 8-10 Hz since: see THE
+//     8-10 HZ GUARD). The alpha shoulder sits below the SMR band and leaks
+//     into it; the reward is withheld while that rhythm is high, so alpha/mu
+//     activity is not rewarded as spindle.
 //   - High-beta band starts at 16 Hz (smr.refrain: 20 Hz) so the veto's lower
 //     edge meets the reward band's upper edge with nothing open between. The
 //     shipped 20 Hz leaves 16-20 Hz unwatched.
@@ -212,7 +214,9 @@
 //     genuine sub-threshold SMR along with the contamination, and forgives
 //     most of a 500 ms criterion. That is a signal-definition choice, not a
 //     measurement one.
-//     (2) NEITHER GUARD CAN TAKE THE `threshold_style` SWITCH any more. An
+//     (2) NEITHER GUARD CAN TAKE THE `threshold_style` SWITCH any more.
+//     (Since 1.2.0 the low-band guard has a held limit in both styles instead
+//     of a percentile - see THE 8-10 HZ GUARD; theta is as described here.) An
 //     inhibit's threshold must be a literal constructor call (resolver.py
 //     `_resolve_inhibit`), and choosing between `absolute(...)` and
 //     `percentile(...)` is a choice at the top level, not inside an argument
@@ -317,16 +321,61 @@
 //     does. It is not specific to this file either - every protocol that
 //     migrates to `band_envelope` leaves that gate the same way.
 //
+// THE 8-10 HZ GUARD (since 1.2.0). The alpha-shoulder guard (`low`) was an
+//   8-12 Hz envelope against a rolling 85th percentile (`low_inhibit_rate`).
+//   That flagged for two reasons that have nothing to do with alpha (found
+//   2026-12-04 on `smr_consolidated_weighted`, which had the same guard; see
+//   THE 8-10 HZ GUARD in `smr_consolidated.refrain`'s header for the
+//   measurements): its band ended at 12 Hz, where SMR starts, so part of a
+//   strong SMR burst leaked into it and it paused credit on the best bursts;
+//   and a rolling 85th percentile is crossed about 15% of the time whatever
+//   the trainee does. Now:
+//   - the band is 8-10 Hz (`low_hi_hz` 10 Hz), a 2 Hz gap below SMR;
+//   - the limit is the warm-up median of `low_envelope` (`low_guard_uv`,
+//     seeded over the last 60 s of the warm-up and held; live) x
+//     `low_guard_margin` (2.0; live), in BOTH threshold styles;
+//   - the envelope is the weighted design at 320 ms, because the floor gate
+//     refuses a tapered 320 ms on a 2 Hz band (see the derive).
+//   `smr_consolidated` makes the held limit a `guard_style` choice with the
+//   percentile kept for "adaptive" and a debounce on every guard; this file
+//   has neither a guard-style switch nor a debounce, and adding them is a
+//   larger change than this fix, so the held limit is unconditional and the
+//   guard is not debounced, like the file's other guards. `low_inhibit_rate`
+//   is GONE rather than left as a control nothing reads.
+//   Still `flag()` with `kind = "artifact"`: it pauses credit, and so the spindle chime
+//   (which is `reward.event`), and never touches the tone.
+//   NOT MEASURED ON THIS FILE beyond the synthetic tests in
+//   tests/test_low_guard.py; every corpus figure in this header was taken
+//   with the 8-12 Hz percentile guard and needs a re-run. Costs: a held limit
+//   inherits `smr_consolidated`'s GUARD LIMITS risks - a noisy warm-up
+//   loosens it, and a background that steps up after the warm-up keeps it
+//   flagging (credit, not the tone, is what is lost).
+//   NEW IN THE ADAPTIVE STYLE: this is the file's first control seeded in
+//   both threshold styles, and refrain fails closed on a seed it could not
+//   take. If the warm-up is skipped or cut short and nothing sets
+//   `low_guard_uv`, the whole session is SILENT - no tone, no chime
+//   (measured on synthetic input). Until 1.2.0 that happened only in the
+//   baseline style. A host or replay that bypasses the warm-up must set
+//   `low_guard_uv` itself (tests/test_smr_burst.py does).
+//   `tools/score_burst_trigger.py`, which replays with the warm-up skipped,
+//   does not yet, so it cannot reproduce this file's corpus figures until it
+//   does.
+//
+// CHANGES
+//   1.2.0 (2026-12-04) - the 8-12 Hz guard becomes the 8-10 Hz guard, its
+//     limit held from the warm-up (THE 8-10 HZ GUARD); `low_inhibit_rate`
+//     removed; `low_guard_margin`, `low_guard_uv` added.
+//
 // Research Use Only.
 
 protocol "smr_spindle" {
 
   meta {
-    version           = "1.1.0"
+    version           = "1.2.0"
     evidence          = "exploratory"
     description       = "SMR spindle (12-16 Hz) up-training on declared-latency envelopes - practitioner-selected site, bands, and thresholds"
     title             = "SMR spindle training"
-    summary           = "Rewards 12-16 Hz sensorimotor spindles while inhibiting theta, the 8-12 Hz band and high-beta, at a chosen site, with adaptive or baseline-fixed thresholds."
+    summary           = "Rewards 12-16 Hz sensorimotor spindles while inhibiting theta, the 8-10 Hz band and high-beta, at a chosen site, with adaptive or baseline-fixed thresholds."
     family            = "smr_spindle"
     threshold_style   = "selectable"
     status            = "draft"
@@ -344,7 +393,8 @@ protocol "smr_spindle" {
       "low_lo_hz", "low_hi_hz",
       "hbeta_lo_hz", "hbeta_hi_hz",
       "smr_latency", "spindle_duration",
-      "theta_inhibit_rate", "low_inhibit_rate", "hbeta_inhibit_rate",
+      "theta_inhibit_rate", "hbeta_inhibit_rate",
+      "low_guard_margin", "low_guard_uv",
       "artifact_guard", "artifact_strictness",
       "smr_threshold_uv",
     ]
@@ -378,11 +428,19 @@ protocol "smr_spindle" {
     ]
   }
 
-  // Low-band (8-12 Hz) guard - the alpha shoulder directly below the SMR band.
+  // Low-band (8-10 Hz) guard - the alpha shoulder below the SMR band, with a
+  // 2 Hz gap below SMR's 12 Hz edge (since 1.2.0; see THE 8-10 HZ GUARD in
+  // the header).
+  // WEIGHTED, not tapered like the other guards: the library's floor gate
+  // (tests/test_declared_latency.py) refuses a tapered 320 ms on a 2 Hz band,
+  // whose floor is 500 ms. The weighted design's floor is 250 ms, so 320 ms
+  // keeps the guard's timing and clears it; it also leaks less SMR (synthetic
+  // 3x 12.5 Hz burst: peak level 0.81 of the limit, against 0.89 tapered at
+  // 320 ms; a 3x alpha step flagged after 440 ms, against 416 ms).
   derive "low_envelope" {
     from = "raw"
     pipeline = [
-      band_envelope(band: (low_lo_hz, low_hi_hz), latency: 320 ms),
+      band_envelope(band: (low_lo_hz, low_hi_hz), latency: 320 ms, kind: "weighted"),
     ]
   }
 
@@ -486,9 +544,10 @@ protocol "smr_spindle" {
   // failed, so the dwell freezes its streak and its dip counter instead of
   // resetting them. Without the label a contaminated stretch longer than the
   // tolerance would reset the streak through the dip path and the move would
-  // buy nothing. Percentile-only in both threshold styles - see the header's
-  // second cost. The `linear(..., slope: 1)` identity is how a guard reads an
-  // existing derive at all; the header says why it is not `passthrough`.
+  // buy nothing. Theta is percentile-only in both threshold styles - see the
+  // header's second cost; the 8-10 Hz guard is held (below). The
+  // `linear(..., slope: 1)` identity is how a guard reads an existing derive
+  // at all; the header says why it is not `passthrough`.
   inhibit "theta" {
     metric    = linear("theta_envelope", midpoint: 0 uV, slope: 1)
     threshold = percentile(target_pct: theta_inhibit_rate, window: 2 min)
@@ -496,9 +555,19 @@ protocol "smr_spindle" {
     kind      = "artifact"
   }
 
+  // The 8-10 Hz guard (since 1.2.0; see THE 8-10 HZ GUARD in the header).
+  // Its limit is the warm-up median of `low_envelope` (`low_guard_uv`,
+  // seeded once and held) x `low_guard_margin`, in BOTH threshold styles:
+  // this file has no guard-style switch, and a rolling percentile flags a
+  // fixed share of the time whatever the trainee does. The engine takes no
+  // expression as a limit, so the margin divides the envelope instead.
+  // Not debounced, like every other guard in this file.
+  derive "low_guard_level" {
+    formula = "low_envelope" / low_guard_margin
+  }
   inhibit "low" {
-    metric    = linear("low_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: low_inhibit_rate, window: 2 min)
+    metric    = linear("low_guard_level", midpoint: 0 uV, slope: 1)
+    threshold = absolute(value: low_guard_uv)
     action    = flag()
     kind      = "artifact"
   }
@@ -575,7 +644,7 @@ protocol "smr_spindle" {
       live_tunable = false
     }
     low_hi_hz = frequency {
-      default      = 12 Hz
+      default      = 10 Hz
       range        = (1 Hz, 45 Hz)
       label        = "Low-band inhibit high edge"
       live_tunable = false
@@ -625,12 +694,6 @@ protocol "smr_spindle" {
       label        = "Theta inhibit rate"
       live_tunable = true
     }
-    low_inhibit_rate = percent {
-      default      = 85
-      range        = (50, 95)
-      label        = "Low-band inhibit rate"
-      live_tunable = true
-    }
     hbeta_inhibit_rate = percent {
       default      = 95
       range        = (50, 95)
@@ -649,6 +712,29 @@ protocol "smr_spindle" {
       range        = (50, 99)
       label        = "Artifact guard strictness"
       live_tunable = true
+    }
+
+    // --- Advanced: the 8-10 Hz guard's held limit (see THE 8-10 HZ GUARD) ---
+    // How far over its warm-up median the 8-10 Hz envelope must go before the
+    // guard pauses credit. Live.
+    low_guard_margin = number {
+      default      = 2
+      range        = (1.0, 20)
+      label        = "8-10 Hz limit (x warm-up median)"
+      live_tunable = true
+    }
+    // The warm-up median of `low_envelope`, seeded and held; live-tunable.
+    // The default applies only if seeding is bypassed.
+    low_guard_uv = voltage {
+      default      = 6.0 uV
+      range        = (0.5 uV, 60 uV)
+      label        = "8-10 Hz base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "low_envelope"
+        window     = 60 s
+        target_pct = 50
+      }
     }
 
     // --- Advanced: baseline-mode absolute thresholds (seeded) ---

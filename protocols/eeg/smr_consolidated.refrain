@@ -8,8 +8,8 @@
 //   excursions instead of pausing credit, and there is an eye-movement guard
 //   (see FIVE GUARDS and EYE-MOVEMENT GUARD below).
 //
-// AUTOPILOT (1.4.0; `smr_consolidated_weighted` 1.2.0 carries the same
-//   policy). A Refrain autopilot policy (refrain docs/AUTOPILOT-AUTHORING.md),
+// AUTOPILOT (1.4.0, guard ceilings revised in 1.5.0;
+//   `smr_consolidated_weighted` 1.2.0 / 1.3.0 carries the same policy). A Refrain autopilot policy (refrain docs/AUTOPILOT-AUTHORING.md),
 //   suggest-only: a host's autopilot proposes, the practitioner applies;
 //   nothing moves on its own and no guard setting is ever moved.
 //   Check. The reward's one condition, named "smr". It is wrapped in a
@@ -28,15 +28,20 @@
 //   of the time) is inside it; reward held 58-61% on the seven recordings and
 //   SMR was above its line about 60% of the time live (Cz, one trainee,
 //   baseline style, five-minute runs). Autopilot judges SMR above its line in
-//   clean (unmuted) time. The 8-12 Hz and eye guards only flag, so they take
+//   clean (unmuted) time. The 8-10 Hz and eye guards only flag, so they take
 //   no time out of that: the live "rewarded 44-48%" counted their pauses,
 //   which autopilot reports as guard activity instead.
 //   GUARDS. A ceiling on the share of training time each is on, and a message
-//   in plain words; over it, autopilot holds and shows the message. emg,
-//   hbeta, theta, drowsy and eye: 15% (live: eye 7-8%, the rest about 1%).
-//   low (8-12 Hz): 25%, because at `low_inhibit_rate` 85 it is on about 15%
-//   of the time by construction (live 14-18%); at 15% it would block advice
-//   on a normal session about half the time.
+//   in plain words; over it, autopilot holds and shows the message. Every
+//   guard: 15% (live: eye 7-8%, the rest about 1%). In 1.4.0 the 8-12 Hz
+//   guard had 25%, because its limit was then a rolling 85th percentile in
+//   every guard style, on about 15% of the time by construction (live
+//   14-18%). Since 1.5.0 its limit is held from the warm-up in baseline guard
+//   style (THE 8-10 HZ GUARD), so it no longer flags a fixed share: live, one
+//   run, 8% (11%, 7%, 6% by minute). 15% now flags a session where alpha is
+//   up, which is what the message is for. In adaptive guard style it is still
+//   on up to about 15% by construction, so autopilot may hold on it there;
+//   the message says to raise the 8-10 Hz inhibit rate in that style.
 //   TIMING. 2 minutes of clean signal before any judgement, 2 minutes between
 //   moves, so a 5-minute block can take a second step. Each block starts its
 //   2 minutes afresh.
@@ -110,6 +115,9 @@
 //      7  36.3  93%  11.4   5.4 s   59%   0.8 / 0.6 /  1.5 / 14.8 /  9.7%
 //      9  11.1  91%  16.2   2.0 s   60%   1.0 / 1.1 /  0.9 / 15.1 /  3.5%
 //
+//   These figures PREDATE 1.5.0's 8-10 Hz guard (they were taken with the
+//   8-12 Hz, rolling-percentile guard, hence its 14-16% column) and need a
+//   re-run with the fix; the reward and tone columns may move with it.
 //   Reward held 58-61% on every recording. The guard defaults were chosen on
 //   recordings 1 and 5; on recordings 2 and 6 the held guards fire much more
 //   (muscle 8-16%, high-beta 5-7%, theta 12% on one) and the tone is on 67-78%
@@ -145,14 +153,72 @@
 //     protocol has no duration criterion for a pause to act on. (In
 //     `smr_spindle`, which has a 500 ms criterion, the pause is meaningful and
 //     stays.)
-//   - The 8-12 Hz shoulder is still a `kind = "artifact"` inhibit with
-//     `action = flag()`: it pauses credit WITHOUT taking the tone away.
+//   - The alpha shoulder (8-10 Hz since 1.5.0) is still a `kind =
+//     "artifact"` inhibit with `action = flag()`: it pauses credit and the
+//     chime WITHOUT taking the tone away (see THE 8-10 HZ GUARD).
 //   - The eye-movement guard (below) is also an artifact `flag()`.
 //   Why theta and the shoulder are not terms inside the reward conjunction is
 //   in `smr_spindle.refrain`'s header and the design doc. Silent time was
 //   34.3% of the session at every threshold and de-bounce setting measured
 //   AT 1.1.0, NOT RE-MEASURED (it was the two mutes then; the theta mute adds
 //   to it).
+//
+// THE 8-10 HZ GUARD (since 1.5.0; `low`, controls `low_lo_hz` / `low_hi_hz`,
+//   `low_guard_margin`, `low_guard_uv`, `low_inhibit_rate`). Until 1.5.0 the
+//   alpha-shoulder guard flagged reward away for two reasons that had nothing
+//   to do with alpha, found 2026-12-04 in live sessions and engine
+//   measurements:
+//   1. Its band was 8-12 Hz, ending exactly where SMR (12-16 Hz) starts, so
+//      part of a strong SMR burst leaked into it and it tripped on the
+//      trainee's BEST bursts.
+//   2. Its limit was a rolling 85th percentile (`low_inhibit_rate`, 2 min) in
+//      every guard style, so it flagged about 15% of training time whatever
+//      the trainee did, and any sudden rise, such as that leakage, crossed it.
+//   Now the band is 8-10 Hz (a 2 Hz gap below SMR's edge), read on the
+//   weighted design at 320 ms (a tapered 320 ms on a 2 Hz band is below the
+//   library's 500 ms floor, tests/test_declared_latency.py; the weighted
+//   floor is 250 ms, and 320 ms keeps the guard's timing), and the guard is
+//   built like high-beta's: in baseline guard style (the default) its limit
+//   is the warm-up median of `low_envelope` (`low_guard_uv`, seeded, held,
+//   live) x `low_guard_margin` (2.0, live), with the `guard_debounce` hold; in
+//   adaptive style, the old rolling percentile on `low_inhibit_rate`
+//   (debounced too since 1.5.0). It still only flags: it pauses credit and the
+//   chime and never touches the tone. Narrowing the band alone was NOT
+//   enough: against the rolling percentile, strong bursts were still flagged
+//   83-99% of the time at 8-11 or 8-10 Hz. Both changes are needed.
+//   MEASURED through refrain's live Evaluator, the file as shipped before the
+//   fix against the fix, on `smr_consolidated_weighted` (whose guards are this
+//   file's; the guard was the same from 1.2.0 to 1.4.0): synthetic SMR
+//   bursts ramped in over 50 ms on 1/f background noise, median of 5 seeds;
+//   share of the 4 s after the burst with ANY guard on (2026-12-04; one-off
+//   script, not pinned beyond the synthetic tests):
+//
+//       SMR burst (x background)       1.5x   2x    3x              5x
+//       before, burst at 14 Hz           8%   10%   13%             23%
+//       before, burst at 12.5 Hz        32%   60%   94% (no chime)  95% (no chime)
+//       fixed, burst at 14 Hz            2%    2%    2%              3%
+//       fixed, burst at 12.5 Hz          2%    2%    2%              5%
+//
+//   The SMR reading's own timing is unchanged (76-196 ms); only the guard
+//   moved. Those runs, and the live ones below, used a TAPERED 320 ms 8-10 Hz
+//   envelope; this file reads it weighted at 320 ms (see above), which on a
+//   synthetic 3x 12.5 Hz burst peaks lower against the limit (0.81 against
+//   0.89) and flags a 3x alpha step after 440 ms against 416 ms. The live
+//   comparison should be repeated with this file. LIVE, on `smr_consolidated_weighted`, the same trainee and BrainBit
+//   Flex at Cz, two short runs: as shipped (2.0 min of training) the 8-12 Hz
+//   guard was on 16% of the time, reward 45% (ignoring the drowsiness guard,
+//   on only in that run); fixed (2.6 min, baseline guards confirmed held) the
+//   8-10 Hz guard was on 8% (11%, then 7%, then 6% by minute), reward 56%. NOT LIKE FOR LIKE: the shipped run
+//   used adaptive thresholds and the fixed run baseline; paired runs with
+//   identical settings are still to do. `smr_burst` and `smr_spindle` carry
+//   the same 8-12 Hz percentile guard and likely the same problem; not
+//   changed here.
+//   What it does not do: 8-10 Hz reads upper alpha and mu (10-12 Hz) only on
+//   its skirt, so a rhythm there leaking into the SMR band is flagged less
+//   than before (unmeasured); and a
+//   held limit inherits the GUARD LIMITS risks (a noisy warm-up loosens it; a
+//   background that steps up after the warm-up keeps it flagging - credit,
+//   not the tone, is what is lost).
 //
 // ONE DISCRETE REWARD (since 1.3.0). `audio_chime` marks an SMR burst held
 //   for 0.5 s, the dwell `smr_spindle` rewards, and the host spaces chimes at
@@ -482,7 +548,9 @@
 //   through a 100 uV blink is identical sample for sample with the guard on and
 //   off; with SMR sitting on its threshold and the reward chattering, the guard
 //   holds `holds` at its pre-blink value and so differs on 116 ms of a 2 s
-//   window, with one reward onset fewer. It is here so the block is
+//   window, with one reward onset fewer (1.4.0; since 1.5.0 144 ms and two
+//   onsets fewer, because on that synthetic input the blink also trips the
+//   held 8-10 Hz guard). It is here so the block is
 //   the same in every protocol that carries it, and it starts to matter if this
 //   file ever gets a duration criterion. It cannot tell a blink from genuine
 //   large slow (delta) activity above the limit, and misses blinks under it.
@@ -502,6 +570,22 @@
 //     (and more) site-dependent; this file does not.
 //
 // CHANGES
+//   1.5.0 (2026-12-04) - the 8-12 Hz guard flagged SMR bursts and ~15% of
+//     all training time (see THE 8-10 HZ GUARD):
+//     - `low_hi_hz` 12 Hz -> 10 Hz, a 2 Hz gap below SMR's 12 Hz edge;
+//       `low_envelope` on the weighted design at 320 ms (the floor gate
+//       refuses tapered 320 ms on a 2 Hz band).
+//     - The `low` guard is rebuilt like the high-beta guard: in baseline guard
+//       style its limit is the warm-up median (`low_guard_uv`, seeded, held)
+//       x `low_guard_margin` (2.0); adaptive style keeps the rolling
+//       `low_inhibit_rate` percentile. Debounced by `guard_debounce` in both.
+//       Still `flag()`, `kind = "artifact"`: credit and chime pause, the tone
+//       never mutes. New controls `low_guard_margin`, `low_guard_uv` (both
+//       live, both Advanced).
+//     - Autopilot: the `low` guard's ceiling 25% -> 15%, like every other
+//       guard, and its message names the 8-10 Hz band.
+//     - The seven-recording figures predate this and need a re-run.
+//   1.4.0 - autopilot policy, suggest-only (see AUTOPILOT).
 //   1.3.0 - against the reward-strategy review of 2026-12-03:
 //     - `threshold_style` defaults to "baseline": the SMR threshold is seeded
 //       from the warm-up and held. An adaptive percentile holds the reward
@@ -539,14 +623,14 @@
 protocol "smr_consolidated" {
 
   meta {
-    version           = "1.4.0"
+    version           = "1.5.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own. See ONE DISCRETE REWARD.
     chime_min_interval_s = 10
     evidence          = "exploratory"
     description       = "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds"
     title             = "SMR training - continuous feedback"
-    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-12 Hz band pauses credit without taking it away."
+    summary           = "Rewards 12-16 Hz sensorimotor rhythm the moment it crosses threshold, with a tone that tracks amplitude the whole time. Muscle and high-beta silence the tone; large theta excursions and large blinks silence it too; the 8-10 Hz band pauses credit without taking it away."
     family            = "smr"
     threshold_style   = "selectable"
     status            = "draft"
@@ -567,8 +651,8 @@ protocol "smr_consolidated" {
       "theta_inhibit_rate", "low_inhibit_rate", "hbeta_inhibit_rate",
       "artifact_guard", "artifact_strictness",
       "guard_style", "emg_guard_style",
-      "hbeta_guard_margin", "theta_guard_margin", "emg_guard_margin",
-      "hbeta_guard_uv", "theta_guard_uv", "emg_guard_uv",
+      "hbeta_guard_margin", "theta_guard_margin", "emg_guard_margin", "low_guard_margin",
+      "hbeta_guard_uv", "theta_guard_uv", "emg_guard_uv", "low_guard_uv",
       "guard_debounce",
       "drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv",
       "eye_guard", "eye_guard_margin", "eye_guard_uv",
@@ -604,11 +688,20 @@ protocol "smr_consolidated" {
     ]
   }
 
-  // Low-band (8-12 Hz) guard - the alpha shoulder directly below the SMR band.
+  // Low-band (8-10 Hz) guard - the alpha shoulder below the SMR band, with a
+  // 2 Hz gap below SMR's 12 Hz edge (since 1.5.0; it was 8-12 Hz, and part
+  // of a strong SMR burst leaked into it - see THE 8-10 HZ GUARD in
+  // the header).
+  // WEIGHTED, not tapered like the other guards: the library's floor gate
+  // (tests/test_declared_latency.py) refuses a tapered 320 ms on a 2 Hz band,
+  // whose floor is 500 ms. The weighted design's floor is 250 ms, so 320 ms
+  // keeps the guard's timing and clears it; it also leaks less SMR (synthetic
+  // 3x 12.5 Hz burst: peak level 0.81 of the limit, against 0.89 tapered at
+  // 320 ms; a 3x alpha step flagged after 440 ms, against 416 ms).
   derive "low_envelope" {
     from = "raw"
     pipeline = [
-      band_envelope(band: (low_lo_hz, low_hi_hz), latency: 320 ms),
+      band_envelope(band: (low_lo_hz, low_hi_hz), latency: 320 ms, kind: "weighted"),
     ]
   }
 
@@ -747,26 +840,33 @@ protocol "smr_consolidated" {
     action    = mute(release: 200 ms)
   }
 
-  // Low-band (8-12 Hz) guard - one of the two that used to be `below` terms
+  // Low-band (8-10 Hz) guard - one of the two that used to be `below` terms
   // inside the reward conjunction. `kind = "artifact"` tells the engine these
   // samples are UNOBSERVABLE rather than failed, so the dwell freezes its
-  // streak and its dip counter instead of resetting them. Percentile-only in
-  // both threshold styles.
-  // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
-  // inhibit's metric must be a primitive call, so a guard that reads an
-  // existing derive directly needs some primitive to carry it. This file
-  // once used `passthrough(input: ...)`: the Python resolver accepts it, but
-  // it is an identity MONTAGE, not a compute node, and refrain-core panics on
-  // it ("PoC: unsupported compute primitive"), so the protocol could not
-  // start on the Rust backend a recorder session runs. `linear` with slope 1
-  // about 0 is the identity, Rust implements it, and the swap was verified
-  // bit-identical on the replay corpus. The same idiom carried the high-beta
-  // (and theta) guards until their debounce moved them onto `hold_for`. It
-  // costs the editor (see tests/test_corpus_roundtrip.py's KNOWN_GAPS).
-
+  // streak and its dip counter instead of resetting them. `flag()`: it pauses
+  // credit and the chime and never touches the tone.
+  // Since 1.5.0 it is built like the high-beta guard (see THE 8-10 HZ GUARD
+  // in the header): in baseline guard style its limit is the warm-up
+  // median of `low_envelope` (`low_guard_uv`, seeded once and held) x
+  // `low_guard_margin`; in adaptive style, the old 2-minute rolling
+  // percentile on `low_inhibit_rate`. Both keep the `guard_debounce` hold.
+  // Until 1.5.0 the limit was that percentile in both styles, so the guard
+  // flagged about 15% of training time by construction, and any sudden rise
+  // - such as SMR leaking in through the old 12 Hz edge - crossed it.
+  // The guard reads its envelope divided by its margin (baseline style only;
+  // divided by exactly 1 in adaptive style), as the other guards do.
+  derive "low_guard_level" {
+    formula = "low_envelope" / (guard_style == "baseline" ? low_guard_margin : 1)
+  }
+  threshold "low_guard_t" {
+    signal = "low_guard_level"
+    type   = guard_style == "baseline"
+               ? absolute(value: low_guard_uv)
+               : percentile(target_pct: low_inhibit_rate, window: 2 min)
+  }
   inhibit "low" {
-    metric    = linear("low_envelope", midpoint: 0 uV, slope: 1)
-    threshold = percentile(target_pct: low_inhibit_rate, window: 2 min)
+    metric    = hold_for(condition: above("low_guard_level", "low_guard_t"), duration: guard_debounce)
+    threshold = absolute(value: 0.5)
     action    = flag()
     kind      = "artifact"
   }
@@ -796,6 +896,16 @@ protocol "smr_consolidated" {
   // and `flag()` leaves the tone alone (the header says why not `mute` or
   // `freeze`). On/off folded inside the `value` argument the way
   // `artifact_guard` folds its own.
+  // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
+  // inhibit's metric must be a primitive call, so a guard that reads an
+  // existing derive directly needs some primitive to carry it.
+  // `passthrough(input: ...)` resolves in Python but is an identity MONTAGE,
+  // not a compute node, and refrain-core panics on it ("PoC: unsupported
+  // compute primitive"). `linear` with slope 1 about 0 is the identity, and
+  // Rust implements it. The same idiom carried the high-beta and theta
+  // guards until their debounce moved them onto `hold_for`, and the 8-10 Hz
+  // guard until 1.5.0. It costs the editor (see
+  // tests/test_corpus_roundtrip.py's KNOWN_GAPS).
   inhibit "eye" {
     metric    = linear("eye_guard_level", midpoint: 0 uV, slope: 1)
     threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
@@ -906,7 +1016,7 @@ protocol "smr_consolidated" {
       live_tunable = false
     }
     low_hi_hz = frequency {
-      default      = 12 Hz
+      default      = 10 Hz
       range        = (1 Hz, 45 Hz)
       label        = "Low-band inhibit high edge"
       live_tunable = false
@@ -964,7 +1074,7 @@ protocol "smr_consolidated" {
     low_inhibit_rate = percent {
       default      = 85
       range        = (50, 95)
-      label        = "Low-band inhibit rate"
+      label        = "Low-band inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
     hbeta_inhibit_rate = percent {
@@ -994,7 +1104,7 @@ protocol "smr_consolidated" {
     guard_style = mode {
       choices = ["baseline", "adaptive"]
       default = "baseline"
-      label   = "Guard limits (high-beta, theta)"
+      label   = "Guard limits (high-beta, theta, 8-10 Hz)"
     }
     // The muscle guard has its own style. Default "baseline" at a 1.5 margin,
     // on the 65-100 Hz band; "adaptive" re-centres (see GUARD LIMITS).
@@ -1004,7 +1114,8 @@ protocol "smr_consolidated" {
       label   = "Muscle guard limit"
     }
     // How far over the warm-up median each guard's envelope must go before it
-    // cuts the tone (baseline style). Live.
+    // cuts the tone (baseline style; the 8-10 Hz guard pauses credit instead).
+    // Live.
     hbeta_guard_margin = number {
       default      = 2
       range        = (1.0, 20)
@@ -1021,6 +1132,12 @@ protocol "smr_consolidated" {
       default      = 1.5
       range        = (1.0, 20)
       label        = "Muscle limit (x warm-up median)"
+      live_tunable = true
+    }
+    low_guard_margin = number {
+      default      = 2
+      range        = (1.0, 20)
+      label        = "8-10 Hz limit (x warm-up median)"
       live_tunable = true
     }
     hbeta_guard_uv = voltage {
@@ -1052,6 +1169,17 @@ protocol "smr_consolidated" {
       live_tunable = true
       seed = percentile {
         from       = "emg_smooth"
+        window     = 60 s
+        target_pct = 50
+      }
+    }
+    low_guard_uv = voltage {
+      default      = 6.0 uV
+      range        = (0.5 uV, 60 uV)
+      label        = "8-10 Hz base level (warm-up median)"
+      live_tunable = true
+      seed = percentile {
+        from       = "low_envelope"
         window     = 60 s
         target_pct = 50
       }
@@ -1158,7 +1286,7 @@ protocol "smr_consolidated" {
       "Sterman M.B., operant conditioning of the sensorimotor rhythm (protocol)",
       "Peak Mind practice team 2026: target band, step sizes and guard ceilings from the protocol's design rate and five-minute live runs at Cz (one trainee, baseline style); re-confirm on recorded sessions",
     ]
-    rationale     = "The design rate (smr_reward_pct 40) puts SMR above its line 60% of the time; reward held 57-65% on seven recordings and SMR was above its line about 60% live, inside the default 50-75%. The 8-12 Hz guard is on about 15% of the time by construction, so its ceiling is 25%, not 15%."
+    rationale     = "The design rate (smr_reward_pct 40) puts SMR above its line 60% of the time; reward held 57-65% on seven recordings and SMR was above its line about 60% live, inside the default 50-75%. Every guard's ceiling is 15%: since 1.5.0 the 8-10 Hz guard's limit is held from the warm-up in baseline guard style, like the others, so it no longer flags a fixed share of the time (live 8% against 14-18% before)."
     reward_target = (50%, 75%)
     watch         = 2 min
     between_moves = 2 min
@@ -1167,7 +1295,7 @@ protocol "smr_consolidated" {
     hbeta  = guard { max = 15%; say = "Fast (16-30 Hz) activity is cutting the tone often, usually tension or trying too hard. Ask the trainee to relax and stop straining; check the electrode." }
     theta  = guard { max = 15%; say = "Large slow (4-7 Hz) bursts are cutting the tone often, usually blinks, eye movement or a moving electrode. Check the electrode and ask the trainee to keep their eyes soft and still." }
     drowsy = guard { max = 15%; say = "Slow activity has stayed raised for a while: the trainee may be getting drowsy. Check they are alert; a short break may help." }
-    low    = guard { max = 25%; say = "8-12 Hz activity is pausing credit more than usual: the trainee may be zoning out, drowsy or closing their eyes. Check they are alert with eyes open. A lowered 8-12 Hz inhibit rate also makes this guard run more." }
+    low    = guard { max = 15%; say = "8-10 Hz (alpha) activity is pausing credit often: the trainee may be zoning out, drowsy or closing their eyes. Check they are alert with eyes open. In adaptive guard style this guard flags about 15% of the time by design; raise the 8-10 Hz inhibit rate there." }
     eye    = guard { max = 15%; say = "Blinks or eye movements are pausing credit often. Ask the trainee to rest their gaze on one point; check the electrode is not moving." }
   }
 

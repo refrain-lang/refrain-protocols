@@ -64,6 +64,10 @@ def test_the_shape_test_compares_two_envelopes_at_one_latency():
     assert sh["kind"]["value"] == smr["kind"]["value"] == "weighted"
     assert sh["latency"]["target"] == smr["latency"]["target"]
     assert [e["default"] for e in sh["band"]["elements"]] == [8.0, 12.0]
+    # 1.2.0: the shoulder ends at SMR's own low edge, not at the guard's
+    # `low_hi_hz` (now 10 Hz), so the guard's fix leaves the chime unchanged.
+    assert [e["target"] for e in sh["band"]["elements"]] == [
+        "control/low_lo_hz", "control/smr_lo_hz"]
 
 
 def test_the_chime_is_a_rearmed_commit_on_bar_and_shape_and_not_the_reward_event():
@@ -122,10 +126,23 @@ def _burst(x: np.ndarray, at_s: float, hz: float, uv: float, dur_s: float) -> No
     x[int(at_s * FS): int(at_s * FS) + n] += uv * np.hanning(n) * np.sin(2 * np.pi * hz * t)
 
 
+def _seed_by_hand(ev) -> None:
+    """Set the 8-10 Hz guard's base level, as a host that skips the warm-up must.
+
+    Since 1.2.0 `low_guard_uv` is seeded from the warm-up in both threshold
+    styles, and refrain fails closed on a seed it could not take: with the
+    warm-up skipped and the control unset, the session is silent. 6 uV is its
+    written default, well above this input's 8-10 Hz level, so the guard does
+    not fire here and these tests read the chime alone, as before.
+    """
+    ev.set_control("low_guard_uv", 6.0)
+
+
 def _chimes(x: np.ndarray, backend: str) -> list[float]:
     ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT)
     chans = tuple(sorted(BRAINBIT.channel_names()))
     ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=chans, backend=backend)
+    _seed_by_hand(ev)
     ev.start(skip_warmup=True)
     X = np.zeros((len(x), len(chans)))
     X[:, [c.upper() for c in chans].index("CZ")] = x
@@ -195,6 +212,7 @@ def test_the_10_hz_skirt_really_does_clear_the_amplitude_bar():
 
     def run(sig):
         ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=chans, backend="python")
+        _seed_by_hand(ev)
         ev.start(skip_warmup=True)
         X = np.zeros((len(sig), len(chans)))
         X[:, [c.upper() for c in chans].index("CZ")] = sig
@@ -208,3 +226,30 @@ def test_the_10_hz_skirt_really_does_clear_the_amplitude_bar():
         _burst(x, t, hz=10.0, uv=60.0, dur_s=1.0)
     got = [t for t in run(x) if t not in quiet]
     assert sum(any(t0 - 0.2 <= t < t0 + 1.4 for t in got) for t0 in BURSTS_AT) >= 3, got
+
+
+def test_the_low_guard_is_8_to_10_hz_against_its_held_warmup_median():
+    # 1.2.0. 8-12 Hz ended where SMR starts and SMR bursts leaked into it, and
+    # a rolling 85th percentile flagged a fixed share of the time. Now 8-10 Hz
+    # against its warm-up median x `low_guard_margin`, held, in both threshold
+    # styles (the file has no guard-style switch). Still a flag, exempt from
+    # the chime. Its behaviour is run in test_low_guard.py.
+    for style in ("adaptive", "baseline"):
+        ir = resolve(refrain.parse_file(str(PATH)), Q21, bindings={"threshold_style": style})
+        j = ir_to_json_obj(ir)
+        inh = j["inhibits"]["low"]
+        assert (inh["action_kind"], inh["kind"], inh["exempt"]) == (
+            "flag", "artifact", ["audio_chime"]), style
+        assert inh["threshold"]["callee"] == "absolute", style
+        assert _named(inh["threshold"])["value"]["target"] == "control/low_guard_uv"
+        assert inh["metric"]["args"][0]["value"]["target"] == "derive/low_guard_level"
+        level = str(j["derives"]["low_guard_level"]["expression"])
+        assert "derive/low_envelope" in level and "control/low_guard_margin" in level
+    assert j["controls"]["low_hi_hz"]["default"]["value"] == 10.0
+    assert "low_inhibit_rate" not in ir.controls
+    margin, base = ir.controls["low_guard_margin"], ir.controls["low_guard_uv"]
+    assert margin.live_tunable and base.live_tunable
+    assert j["controls"]["low_guard_margin"]["default"]["value"] == 2.0
+    assert base.seed.from_entity == "derive/low_envelope" and base.seed.target_pct.value == 50
+    listed = {e["value"] for e in j["meta"]["advanced_controls"]["elements"]}
+    assert {"low_guard_margin", "low_guard_uv"} <= listed

@@ -4,13 +4,13 @@ Companion guide for `smr_consolidated_weighted.refrain`.
 
 ## Status
 
-- Version 1.2.0, `status = "draft"`, evidence tier `exploratory`.
+- Version 1.3.0, `status = "draft"`, evidence tier `exploratory`.
 - Needs Refrain 0.28 or later (the session's repeating blocks). A host on
   an older engine cannot load it.
 - Untested in training: no one has trained on this protocol. What is
   established is signal behaviour on recordings and synthetic signals, not any
   effect of training.
-- This protocol is `smr_consolidated` (1.4.0) with one difference: the SMR
+- This protocol is `smr_consolidated` (1.5.0) with one difference: the SMR
   reading uses the engine's weighted envelope design at 200 ms instead of the
   tapered design at 320 ms. Everything else is identical to
   `smr_consolidated`, and a test (`tests/test_smr_consolidated_weighted.py`)
@@ -31,7 +31,7 @@ median raised-SMR stretch on the measured recordings lasted about 330 ms, so a
 - SMR reading: `smr_envelope = band_envelope(band: (smr_lo_hz, smr_hi_hz),
   latency: smr_latency, kind: "weighted")`, 12-16 Hz, 200 ms.
 - Threshold, reward (a de-bounce, no duration criterion), output and every
-  guard - muscle (65-100 Hz), high-beta, theta, 8-12 Hz, eye movement,
+  guard - muscle (65-100 Hz), high-beta, theta, 8-10 Hz, eye movement,
   drowsiness (off by default) - are exactly those of `smr_consolidated`; see
   that file's header for each, with its measured figures and costs.
 - The guards still read their bands on the tapered design (320-340 ms), so
@@ -48,8 +48,22 @@ limits), then `block_count` blocks of `block_len` (default 4 x 5 min) with
 One continuous tone (`audio_gain`), louder as SMR rises over its threshold,
 and a chime for an SMR burst held 0.5 s, at most one per 10 s (since 1.1.0,
 as `smr_consolidated` 1.3.0; the host keeps the interval). The threshold is
-held from the warm-up by default. Guards that cut the tone silence it; the 8-12 Hz guard and the eye guard
-only pause reward credit.
+held from the warm-up by default. Guards that cut the tone silence it; the 8-10 Hz guard and the eye guard
+only pause reward credit (and the chime).
+
+**The 8-10 Hz guard (since 1.3.0, as `smr_consolidated` 1.5.0).** It was an
+8-12 Hz guard against a rolling percentile: its band ended where SMR starts,
+so a strong SMR burst leaked into it and it paused credit on the trainee's best
+bursts, and a rolling 85th percentile is crossed about 15% of the time whatever
+the trainee does. Now its band is 8-10 Hz (read on the weighted design at 320 ms) and, by
+default, its limit is 2x its
+warm-up level, held (`low_guard_margin`, `low_guard_uv`; both live). Measured
+on this file through the live engine, synthetic SMR bursts: at 12.5 Hz some
+guard was on 32-95% of the 4 s after a burst before the fix and 2-5% after; at
+14 Hz, 8-23% before and 2-3% after. Live, one trainee at Cz, two short runs:
+the guard on 16% of the time and reward 45% before, 8% and 56% after - not a
+paired comparison (the earlier run used adaptive thresholds). See "The 8-10 Hz
+guard" in `smr_consolidated.md`.
 
 ## Controls
 
@@ -59,10 +73,11 @@ fixed when the protocol is compiled (not live). Lower is faster and leakier
 
 ## Autopilot
 
-Since 1.2.0 the same autopilot policy as `smr_consolidated` 1.4.0, held
-identical by the same test: suggest-only, `smr_reward_pct` in the adaptive
-style and `smr_threshold_uv` in the baseline style, a 50-75% target, and a
-ceiling and message for every guard (25% for the 8-12 Hz guard). See
+Since 1.2.0 the same autopilot policy as `smr_consolidated` (1.4.0 on),
+held identical by the same test: suggest-only, `smr_reward_pct` in the
+adaptive style and `smr_threshold_uv` in the baseline style, a 50-75% target,
+and a ceiling and message for every guard: 15% each since 1.3.0 (the 8-12 Hz
+guard had 25% in 1.2.0, when it was on about 15% of the time by design). See
 "Autopilot" in `smr_consolidated.md`.
 
 ## Practitioner notes
@@ -131,7 +146,8 @@ Reward held at default settings, on the same seven recordings, measured on
 2026-11-30 with `tools/guard_replay.py` (not reproducible from this
 repository): 57-65% of block time, against 58-61% for `smr_consolidated`. Tone
 time, interruptions and guard on-time are identical to `smr_consolidated`'s
-(the guards are the same blocks).
+(the guards are the same blocks). These figures predate the 8-10 Hz guard
+(1.3.0) and need a re-run with it.
 
 ## Evidence limits
 
@@ -148,6 +164,9 @@ benefit.
 
 ## Revision history
 
+- 1.3.0 (2026-12-04): follows `smr_consolidated` 1.5.0 - the 8-12 Hz guard
+  becomes the 8-10 Hz guard, its limit held from the warm-up in baseline guard
+  style; autopilot's ceiling for it 25% -> 15%.
 - 1.2.0 (2026-12-04): follows `smr_consolidated` 1.4.0 - its autopilot
   policy, suggest-only.
 - 1.1.0 (2026-12-03): follows `smr_consolidated` 1.3.0 - thresholds held from

@@ -1,7 +1,8 @@
 """Structural gates for smr_spindle.refrain - and they are the ONLY gates.
 
 Everything here reads the resolved IR: wiring, bands, declared latencies,
-defaults, which output channel carries what. Nothing here runs the engine.
+defaults, which output channel carries what. Nothing here runs the engine
+(the 8-10 Hz guard's behaviour since 1.2.0 is run in test_low_guard.py).
 
 That matters because the repo's behavioural gate does not cover this file
 either. `refrain fuzz` decides whether it can represent a protocol by looking
@@ -43,7 +44,9 @@ BRAINBIT = load_amp_profile(str(_PROFILES / "brainbit_flex.json"))
 _BAND_EDGES = {
     "smr_lo_hz": 12.0, "smr_hi_hz": 16.0,
     "theta_lo_hz": 4.0, "theta_hi_hz": 7.0,
-    "low_lo_hz": 8.0, "low_hi_hz": 12.0,
+    # 8-10 Hz since 1.2.0: 8-12 Hz ended where SMR starts, and SMR bursts
+    # leaked into it (see THE 8-10 HZ GUARD in the header).
+    "low_lo_hz": 8.0, "low_hi_hz": 10.0,
     "hbeta_lo_hz": 16.0, "hbeta_hi_hz": 30.0,
 }
 # derive -> (lo, hi, declared ms). Floors: 250, 334, 250, 72.
@@ -54,7 +57,7 @@ _BAND_EDGES = {
 _ENVELOPES = {
     "smr_envelope":      (12.0, 16.0, 320.0),
     "theta_envelope":    (4.0, 7.0, 340.0),
-    "low_envelope":      (8.0, 12.0, 320.0),
+    "low_envelope":      (8.0, 10.0, 320.0),
     "high_beta_envelope": (16.0, 30.0, 320.0),
 }
 _PREFIX = {
@@ -191,7 +194,7 @@ def test_the_two_vetoes_are_artifact_inhibits_and_the_two_guards_are_not():
     }
     for name, derive, rate in (
         ("theta", "theta_envelope", "theta_inhibit_rate"),
-        ("low", "low_envelope", "low_inhibit_rate"),
+        ("low", "low_guard_level", "low_guard_uv"),
     ):
         inh = ir["inhibits"][name]
         # `flag()`, not `mute`, and the two facts are independent: `action`
@@ -217,6 +220,14 @@ def test_the_two_vetoes_are_artifact_inhibits_and_the_two_guards_are_not():
         # not `passthrough`.
         assert inh["metric"]["callee"] == "linear", name
         assert inh["metric"]["args"][0]["value"]["target"] == f"derive/{derive}", name
+        if name == "low":
+            # 1.2.0: the 8-10 Hz guard's limit is its warm-up median, held (the
+            # margin divides the envelope in `low_guard_level`), not a rolling
+            # percentile, which is crossed a fixed share of the time.
+            assert inh["threshold"]["callee"] == "absolute", name
+            value = next(a["value"] for a in inh["threshold"]["args"] if a["name"] == "value")
+            assert value["target"] == f"control/{rate}", name
+            continue
         assert inh["threshold"]["callee"] == "percentile", name
         pct = next(a["value"] for a in inh["threshold"]["args"] if a["name"] == "target_pct")
         assert pct["target"] == f"control/{rate}", name
@@ -270,11 +281,13 @@ def test_in_baseline_mode_only_the_reward_threshold_goes_absolute():
     # drowsy throughout still has to beat their own 80th percentile to trip
     # the theta guard - and the absolute thresholds were the one configuration
     # that could. The header says what restoring them would take.
+    # Since 1.2.0 the one exception is the 8-10 Hz guard, whose limit is held
+    # from the warm-up in BOTH styles (its own test pins that).
     ir = ir_to_json_obj(
         resolve(refrain.parse_file(str(PATH)), Q21, bindings={"threshold_style": "baseline"})
     )
     for name, inh in ir["inhibits"].items():
-        assert inh["threshold"]["callee"] == "percentile", name
+        assert inh["threshold"]["callee"] == ("absolute" if name == "low" else "percentile"), name
     # Only one declared threshold is left, and in baseline mode it reads the
     # operator's own microvolt control - the callee alone would pass on
     # absolute(value: <anything>).
@@ -315,9 +328,12 @@ def test_veto_defaults_stay_at_their_loose_settings():
     # owed - a behavioural test on an authored 12 Hz signal (the pattern in
     # test_alpha_theta_narrowband.py), or a replay with that subject's
     # spectrum.
+    # Since 1.2.0 the low-band guard has no rate: its limit is 2x its warm-up
+    # median, held, so it no longer fires a fixed share of the time.
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
     assert ir["controls"]["theta_inhibit_rate"]["default"]["value"] >= 80
-    assert ir["controls"]["low_inhibit_rate"]["default"]["value"] >= 85
+    assert "low_inhibit_rate" not in ir["controls"]
+    assert _num(ir["controls"]["low_guard_margin"]["default"]) >= 2.0
 
 
 def test_the_mute_guard_sits_at_the_rare_end_of_its_range():
@@ -339,7 +355,7 @@ def test_the_mute_guard_sits_at_the_rare_end_of_its_range():
     assert hbeta["range_high"]["value"] == 95
     # Looser than both conjunction vetoes, the opposite way round from
     # smr.refrain's 75, where high-beta cost one reward instead of the tone.
-    for veto in ("theta_inhibit_rate", "low_inhibit_rate"):
+    for veto in ("theta_inhibit_rate",):
         assert hbeta["default"]["value"] > ir["controls"][veto]["default"]["value"], veto
 
 
@@ -408,3 +424,22 @@ def test_the_ding_is_the_reward_event():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
     chime = ir["output"]["audio_chime"]
     assert (chime["node"], chime["field_path"]) == ("reward_field", "event")
+
+
+def test_the_low_guard_is_8_to_10_hz_against_its_held_warmup_median():
+    # 1.2.0. The file has no guard-style switch, so the held limit applies in
+    # both threshold styles; still a flag that pauses the hold, never a mute.
+    for style in ("adaptive", "baseline"):
+        ir = resolve(refrain.parse_file(str(PATH)), Q21, bindings={"threshold_style": style})
+        j = ir_to_json_obj(ir)
+        inh = j["inhibits"]["low"]
+        assert (inh["action_kind"], inh["kind"]) == ("flag", "artifact"), style
+        assert inh["threshold"]["callee"] == "absolute", style
+        level = str(j["derives"]["low_guard_level"]["expression"])
+        assert "derive/low_envelope" in level and "control/low_guard_margin" in level
+    margin, base = ir.controls["low_guard_margin"], ir.controls["low_guard_uv"]
+    assert margin.live_tunable and base.live_tunable
+    assert _num(j["controls"]["low_guard_margin"]["default"]) == 2.0
+    assert base.seed.from_entity == "derive/low_envelope" and base.seed.target_pct.value == 50
+    listed = {e["value"] for e in j["meta"]["advanced_controls"]["elements"]}
+    assert {"low_guard_margin", "low_guard_uv"} <= listed
