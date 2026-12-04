@@ -10,7 +10,7 @@
 //
 // AUTOPILOT (1.4.0, guard ceilings revised in 1.5.0;
 //   `smr_consolidated_weighted` 1.2.0 / 1.3.0 carries the same policy). A Refrain autopilot policy (refrain docs/AUTOPILOT-AUTHORING.md),
-//   suggest-only: a host's autopilot proposes, the practitioner applies;
+//   autopilot applies its moves when the practitioner turns it on (2026-12-04);
 //   nothing moves on its own and no guard setting is ever moved.
 //   Check. The reward's one condition, named "smr". It is wrapped in a
 //   one-element `all_of`, the only place refrain accepts a name; the
@@ -623,7 +623,7 @@
 protocol "smr_consolidated" {
 
   meta {
-    version           = "1.5.0"
+    version           = "1.6.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own. See ONE DISCRETE REWARD.
     chime_min_interval_s = 10
@@ -974,7 +974,7 @@ protocol "smr_consolidated" {
       // Autopilot, adaptive style only: the percentile the threshold follows
       // (40 puts it above the signal 60% of the time). See AUTOPILOT in
       // the header.
-      autopilot = fixed_step { fixes = "smr"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "suggest"; only_when = threshold_style == "adaptive"; say = "SMR reward rate" }
+      autopilot = fixed_step { fixes = "smr"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "auto"; only_when = threshold_style == "adaptive"; say = "SMR reward rate" }
     }
 
     // --- Advanced: site ---
@@ -1273,13 +1273,14 @@ protocol "smr_consolidated" {
       // Autopilot, baseline style only: the held line itself, the setting
       // that is live once the warm-up has seeded it. See AUTOPILOT in
       // the header.
-      autopilot = proportional_step { fixes = "smr"; step = 10%; higher_is = "harder"; apply = "suggest"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "SMR threshold" }
+      autopilot = proportional_step { fixes = "smr"; step = 10%; higher_is = "harder"; apply = "auto"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "SMR threshold" }
     }
   }
 
   // Autopilot (refrain docs/AUTOPILOT-AUTHORING.md; see AUTOPILOT in the
-  // header). Suggest-only: nothing here is applied without the practitioner,
-  // and no guard is ever loosened automatically.
+  // header). Applied by itself once the practitioner turns Autopilot on for
+  // the session (off by default; until then each move is a suggestion). No
+  // guard is ever loosened automatically.
   autopilot {
     evidence      = "exploratory"
     citation      = [

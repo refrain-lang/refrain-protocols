@@ -762,7 +762,7 @@ def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knobs):
     ir = _ir(Q21, {"threshold_style": style})
     got = {n: c.autopilot for n, c in ir.controls.items() if c.autopilot is not None}
     assert {n: (p.fixes, p.higher_is) for n, p in got.items()} == knobs
-    assert {p.apply for p in got.values()} == {"suggest"}
+    assert {p.apply for p in got.values()} == {"auto"}
 
 
 def test_autopilot_block_targets_the_design_rates_and_watches_every_guard():

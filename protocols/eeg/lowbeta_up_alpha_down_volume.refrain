@@ -3,7 +3,7 @@
 // hand-tuning: the two trained checks are named ("up", "alpha"), each has a
 // pair of knobs split by threshold style as in `alpha_theta`, and an
 // `autopilot { }` block sets the target, timing, order and guard messages.
-// Every knob only suggests. See AUTOPILOT below. Evidence "exploratory".
+// Every knob applies itself when Autopilot is on. See AUTOPILOT below. Evidence "exploratory".
 //
 // LOW-BETA UP, ALPHA DOWN - VOLUME. The gate sibling `lowbeta_up_alpha_down`
 // as a continuous volume: 13-15 Hz up, 8-12 Hz down, 20-30 Hz as a guard, one
@@ -264,7 +264,7 @@
 // cannot switch an event output, so the chime is its own `dwell_rearm` with one extra term whose
 // limit the mode pins out of reach ("off") or at zero ("on").
 //
-// AUTOPILOT (1.4.0). A Refrain autopilot policy, suggest-only: a host's
+// AUTOPILOT (1.4.0). A Refrain autopilot policy (auto-apply since 1.5.0): a host's
 // autopilot proposes, the practitioner applies; nothing here moves on its own
 // and no guard setting is ever moved.
 //   Checks. The two trained conditions of `reward.event` are named "up" and
@@ -370,7 +370,7 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.4.0"
+    version           = "1.5.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own (dwell_rearm re-arms only after the
     // condition has been FALSE for a while). See SCORING AND THE CHIME.
@@ -623,14 +623,14 @@ protocol "lowbeta_up_alpha_down_volume" {
       range        = (15, 85)
       label        = "13-15 Hz reward rate"
       live_tunable = true
-      autopilot = fixed_step { fixes = "up"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "suggest"; only_when = threshold_style == "adaptive"; say = "13-15 Hz reward rate" }
+      autopilot = fixed_step { fixes = "up"; step = 5; higher_is = "harder"; limits = (20, 50); apply = "auto"; only_when = threshold_style == "adaptive"; say = "13-15 Hz reward rate" }
     }
     alpha_inhibit_rate = percent {
       default      = 75
       range        = (15, 95)
       label        = "8-12 Hz held-down rate"
       live_tunable = true
-      autopilot = fixed_step { fixes = "alpha"; step = 5; higher_is = "easier"; limits = (50, 80); apply = "suggest"; only_when = threshold_style == "adaptive"; say = "8-12 Hz held-down rate" }
+      autopilot = fixed_step { fixes = "alpha"; step = 5; higher_is = "easier"; limits = (50, 80); apply = "auto"; only_when = threshold_style == "adaptive"; say = "8-12 Hz held-down rate" }
     }
 
     site = placement {
@@ -688,7 +688,7 @@ protocol "lowbeta_up_alpha_down_volume" {
         target_pct = up_reward_pct
       }
       // Autopilot, baseline style only: a higher 13-15 Hz line is harder.
-      autopilot = proportional_step { fixes = "up"; step = 10%; higher_is = "harder"; apply = "suggest"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "13-15 Hz threshold" }
+      autopilot = proportional_step { fixes = "up"; step = 10%; higher_is = "harder"; apply = "auto"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "13-15 Hz threshold" }
     }
     alpha_threshold_uv = voltage {
       default      = 5.0 uV
@@ -702,7 +702,7 @@ protocol "lowbeta_up_alpha_down_volume" {
       }
       // Autopilot, baseline style only. 8-12 Hz is trained DOWN, so a LOWER
       // line is harder: `higher_is = "easier"`.
-      autopilot = proportional_step { fixes = "alpha"; step = 10%; higher_is = "easier"; apply = "suggest"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "8-12 Hz threshold" }
+      autopilot = proportional_step { fixes = "alpha"; step = 10%; higher_is = "easier"; apply = "auto"; round_to = 0.1 uV; only_when = threshold_style == "baseline"; say = "8-12 Hz threshold" }
     }
 
     // --- 20-30 Hz guard ---
@@ -821,8 +821,9 @@ protocol "lowbeta_up_alpha_down_volume" {
   }
 
   // Autopilot (refrain docs/AUTOPILOT-AUTHORING.md; see AUTOPILOT in the
-  // header). Suggest-only: nothing here is applied without the practitioner,
-  // and no guard is ever loosened automatically. No `phases`: the default is
+  // header). Applied by itself once the practitioner turns Autopilot on for
+  // the session (off by default; until then each move is a suggestion). No
+  // guard is ever loosened automatically. No `phases`: the default is
   // every phase whose output is not muted, which is the one block.
   autopilot {
     evidence      = "exploratory"

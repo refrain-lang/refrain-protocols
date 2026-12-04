@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.10.1 — autopilot applies itself
+
+### Changed
+- **`smr_consolidated` 1.6.0, `smr_consolidated_weighted` 1.4.0 and
+  `lowbeta_up_alpha_down_volume` 1.5.0: autopilot knobs are `apply = "auto"`.**
+  When the practitioner turns Autopilot on for a session, the reward-rate or
+  threshold step is applied without a click; off (the default), it is still a
+  suggestion. Guards are never moved.
+
 ## 0.10.0 — autopilot, and an SMR alpha guard that leaves SMR alone
 
 ### Added
