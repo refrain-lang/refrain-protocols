@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0 — autopilot, and an SMR alpha guard that leaves SMR alone
+
 ### Added
 - **Autopilot policies for `lowbeta_up_alpha_down_volume` 1.4.0,
   `smr_consolidated` 1.4.0 and `smr_consolidated_weighted` 1.2.0**
