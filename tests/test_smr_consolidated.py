@@ -1,4 +1,4 @@
-"""smr_consolidated.refrain 1.2.0: the theta mute and the eye guard, on BOTH backends.
+"""smr_consolidated.refrain: the theta mute, the eye guard and the 8-10 Hz guard, on BOTH backends.
 
 - Theta guard: a loose MUTE, arranged like the high-beta guard - by default
   3x the warm-up median, held ("adaptive" style: a 95th percentile) - it
@@ -13,6 +13,10 @@
   +0.15 uV on ~8 uV and the tone by at most +0.011, so the eye guard does not
   need to mute. (At 1.2.0 a blink silences the tone anyway, through the theta
   mute.)
+- 8-10 Hz guard (1.5.0): band 8-10 Hz (was 8-12 Hz, which SMR bursts leaked
+  into), and in baseline guard style a limit held from the warm-up (median x
+  `low_guard_margin`) instead of a rolling 85th percentile in every style.
+  Still a `flag()` with `kind = "artifact"`: it never touches the tone.
 
 Helpers and the authored signal are shared with test_theta_down.py.
 """
@@ -28,6 +32,7 @@ refrain = pytest.importorskip("refrain")
 from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
 
+from test_declared_latency import _chain, _num  # noqa: E402
 from test_theta_down import (  # noqa: E402
     BRAINBIT, FS, Q21, WARMUP_S, _backends, _debounce_samples, _longest_run, _run, _signal,
     _undebounced, _window, assert_eye_guard_fires_on_a_blink_and_stays_quiet_on_the_floor,
@@ -95,9 +100,9 @@ def _after_onset(s: dict, seconds: float) -> dict:
     return _window(s, BLINK_AT, BLINK_AT + seconds)
 
 
-def test_version_is_1_4_0():
+def test_version_is_1_5_0():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
-    assert ir["meta"]["version"]["value"] == "1.4.0"
+    assert ir["meta"]["version"]["value"] == "1.5.0"
 
 
 def test_the_threshold_is_held_from_the_warm_up_by_default():
@@ -241,15 +246,19 @@ def test_the_eye_guard_barely_changes_the_reward_at_the_default_debounce(backend
         _blink_holds(8.0, backend, "on"), _blink_holds(8.0, backend, "off")
     )
     # SMR sitting on its threshold, the reward chattering: the frozen value
-    # differs from the live one briefly (measured 116 ms of 2 s with the
-    # relative eye limit), with at most one reward onset more or fewer.
+    # differs from the live one briefly, with at most two reward onsets more
+    # or fewer. Measured 116 ms of 2 s and one onset at 1.4.0; 144 ms and two
+    # onsets (1 with the guard, 3 without) since 1.5.0, on both backends: on
+    # this input the 8-10 Hz band is nearly silent, so its held limit is low
+    # and the blink trips that guard too, which pauses the reward on its own
+    # pattern when the eye guard is off.
     on, off = _blink_holds(5.0, backend, "on"), _blink_holds(5.0, backend, "off")
     assert 0 < (on != off).sum() <= 0.2 * FS, (on != off).sum()
 
     def onsets(h):
         return int(np.sum(np.diff(h.astype(int)) == 1))
 
-    assert abs(onsets(on) - onsets(off)) <= 1
+    assert abs(onsets(on) - onsets(off)) <= 2
 
 
 @pytest.mark.parametrize("backend", _backends())
@@ -407,7 +416,7 @@ def test_minimum_debounce_is_the_undebounced_file(backend, style):
         b = run(undeb, None, styles=())
         shared = (set(a) & set(b)) - {"_state", "_seeds"}
         assert {"output/audio_gain", "inhibit/theta", "inhibit/hbeta", "inhibit/emg",
-                "muted"} <= shared
+                "inhibit/low", "muted"} <= shared
         for key in sorted(shared):
             np.testing.assert_array_equal(a[key], b[key], err_msg=f"{key} theta={theta_uv}")
 
@@ -423,7 +432,9 @@ def test_reward_rate_sets_the_seeded_threshold(backend):
                                         ("baseline", "smr_threshold_uv")])
 def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knob):
     # 1.4.0. The rate only seeds the line in the baseline style, so there
-    # autopilot moves the line. Suggest-only.
+    # autopilot moves the line. Suggest-only. Every guard's ceiling is 15%
+    # since 1.5.0: the 8-10 Hz guard's 25% was for a rolling percentile that
+    # kept it on about 15% of the time by construction.
     ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"threshold_style": style})
     got = {n: c.autopilot for n, c in ir.controls.items() if c.autopilot is not None}
     assert list(got) == [knob]
@@ -432,4 +443,84 @@ def test_autopilot_moves_the_setting_that_is_live_in_each_style(style, knob):
     assert ap.reward_target == (0.50, 0.75) and ap.phases is None
     guards = {g.inhibit: g.max_frac for g in ap.guards}
     assert guards == {"emg": 0.15, "hbeta": 0.15, "theta": 0.15, "drowsy": 0.15,
-                      "low": 0.25, "eye": 0.15}
+                      "low": 0.15, "eye": 0.15}
+
+
+# --------------------------------------------------------------------------
+# the 8-10 Hz guard (1.5.0)
+# --------------------------------------------------------------------------
+def _low_ir(**bindings) -> dict:
+    return ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), BRAINBIT,
+                                  bindings=bindings or None))
+
+
+def test_the_low_guard_band_ends_2_hz_below_smr():
+    # 8-12 Hz ended exactly where SMR (12-16 Hz) starts, so part of a strong
+    # SMR burst leaked into it and the guard tripped on the best bursts.
+    ir = _low_ir()
+    edge = {n: _num(ir["controls"][n]["default"]) for n in
+            ("low_lo_hz", "low_hi_hz", "smr_lo_hz")}
+    assert edge == {"low_lo_hz": 8.0, "low_hi_hz": 10.0, "smr_lo_hz": 12.0}
+    names, call = _chain(ir["derives"]["low_envelope"]["expression"])
+    assert names == ["band_envelope"]
+    band = {a["name"]: a["value"] for a in call["args"] if a["name"]}["band"]
+    assert [e["target"] for e in band["elements"]] == ["control/low_lo_hz", "control/low_hi_hz"]
+
+
+def test_the_low_guard_flags_and_never_mutes():
+    # It pauses credit and the chime (`kind = "artifact"`), never the tone.
+    for style in ("baseline", "adaptive"):
+        inh = _low_ir(guard_style=style)["inhibits"]["low"]
+        assert (inh["action_kind"], inh["kind"], inh["action_release_ms"]) == (
+            "flag", "artifact", None), style
+
+
+def test_the_low_guard_is_debounced_on_its_own_level_and_limit():
+    m = _low_ir()["inhibits"]["low"]["metric"]
+    assert m["callee"] == "hold_for"
+    args = {a["name"]: a["value"] for a in m["args"]}
+    cond = args["condition"]
+    assert cond["callee"] == "above"
+    assert [a["value"]["target"] for a in cond["args"]] == [
+        "derive/low_guard_level", "threshold/low_guard_t"]
+    assert args["duration"]["target"] == "control/guard_debounce"
+
+
+def test_low_guard_limit_is_the_held_warmup_median_x_margin_in_baseline_style():
+    held = _low_ir(guard_style="baseline")
+    t = held["thresholds"]["low_guard_t"]["threshold_call"]
+    assert t["callee"] == "absolute"
+    assert [a["value"].get("target") for a in t["args"]] == ["control/low_guard_uv"]
+    seed = held["controls"]["low_guard_uv"]["seed"]
+    assert seed is not None
+    # The margin divides the envelope (the engine takes no expression as a
+    # limit), so "envelope over margin x median" is "level over median".
+    level = held["derives"]["low_guard_level"]["expression"]
+    assert "control/low_guard_margin" in str(level) and "derive/low_envelope" in str(level)
+    # In adaptive style: the old rolling percentile on `low_inhibit_rate`,
+    # and the envelope is divided by exactly 1.
+    rolling = _low_ir(guard_style="adaptive")
+    t = rolling["thresholds"]["low_guard_t"]["threshold_call"]
+    assert t["callee"] == "percentile"
+    args = {a["name"]: a["value"] for a in t["args"]}
+    assert args["target_pct"]["target"] == "control/low_inhibit_rate"
+    assert (args["window"]["value"], args["window"]["unit"]) == (2.0, "min")
+    assert "control/low_guard_margin" not in str(rolling["derives"]["low_guard_level"])
+    assert _num(rolling["controls"]["low_inhibit_rate"]["default"]) == 85.0
+
+
+def test_the_low_guard_controls():
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT)
+    j = ir_to_json_obj(ir)
+    margin, base = ir.controls["low_guard_margin"], ir.controls["low_guard_uv"]
+    assert margin.live_tunable and base.live_tunable
+    assert _num(j["controls"]["low_guard_margin"]["default"]) == 2.0
+    assert (j["controls"]["low_guard_margin"]["range_low"]["value"],
+            j["controls"]["low_guard_margin"]["range_high"]["value"]) == (1.0, 20.0)
+    assert _num(j["controls"]["low_guard_uv"]["default"]) == 6.0
+    assert (j["controls"]["low_guard_uv"]["range_low"]["value"],
+            j["controls"]["low_guard_uv"]["range_high"]["value"]) == (0.5, 60.0)
+    assert base.seed.from_entity == "derive/low_envelope"
+    assert base.seed.target_pct.value == 50
+    listed = {e["value"] for e in j["meta"]["advanced_controls"]["elements"]}
+    assert {"low_guard_margin", "low_guard_uv"} <= listed

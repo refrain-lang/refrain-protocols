@@ -27,6 +27,54 @@
     `tests/test_smr_consolidated_weighted.py` now pins the `autopilot`
     section too.
 
+### Fixed
+- **`smr_consolidated` 1.5.0, `smr_consolidated_weighted` 1.3.0,
+  `smr_burst` 1.2.0 and `smr_spindle` 1.2.0: the alpha-shoulder guard no
+  longer flags SMR bursts or a fixed 15% of training time.** Found 2026-12-04 in live sessions and engine measurements. The
+  8-12 Hz guard's band ended at 12 Hz, where SMR starts, so part of a strong
+  SMR burst leaked into it and it paused credit (and the chime) on the
+  trainee's best bursts; and its limit was a rolling 85th percentile in every
+  guard style, crossed about 15% of the time whatever the trainee does.
+  - `low_hi_hz` 12 Hz -> 10 Hz, a 2 Hz gap below SMR's 12 Hz edge. The
+    8-10 Hz envelope is read on the weighted design at 320 ms: the library's
+    floor gate refuses a tapered 320 ms on a 2 Hz band (floor 500 ms). This
+    differs from the copy measured live (tapered 320 ms); on synthetic input
+    it leaks less SMR and flags an alpha step about 25 ms later.
+  - `smr_consolidated` and `smr_consolidated_weighted`: the `low` guard is built like the high-beta guard: in baseline guard style
+    (the default) its limit is the warm-up median (`low_guard_uv`, seeded,
+    held) x `low_guard_margin` (2.0), both new, live and Advanced; adaptive
+    style keeps the rolling `low_inhibit_rate` percentile. It is now debounced
+    by `guard_debounce` (100 ms) in both styles. Still `flag()` with `kind =
+    "artifact"`: it pauses credit and the chime and never mutes the tone.
+  - Measured on `smr_consolidated_weighted` through the live Evaluator
+    (synthetic SMR bursts ramped in over 50 ms on 1/f noise, median of 5
+    seeds; share of the 4 s after a burst with any guard on, bursts 1.5-5x
+    background): at 12.5 Hz 32-95% before, 2-5% after; at 14 Hz 8-23%
+    before, 2-3% after. The SMR reading's timing is unchanged. Narrowing the
+    band alone was not enough (83-99% at 8-11 or 8-10 Hz against the rolling
+    percentile). Live, one trainee at Cz, two short runs: the guard on 16%
+    and reward 45% before, 8% and 56% after - not paired (the earlier run used
+    adaptive thresholds).
+  - Autopilot: the `low` guard's ceiling 25% -> 15%, like every other guard,
+    now that it no longer flags a fixed share in the default style; its
+    message names 8-10 Hz and, for adaptive guard style, the inhibit rate.
+  - `smr_burst` and `smr_spindle` had the same guard but no `guard_style`
+    switch and no debounce, so the smallest consistent fix is used there: the
+    8-10 Hz band and the held limit (warm-up median x `low_guard_margin`) in
+    both threshold styles, not debounced, like their other guards.
+    `low_inhibit_rate` is removed from both (nothing reads it any more).
+    `smr_burst`'s chime shape test keeps 8-12 Hz: `shoulder_envelope` now
+    ends at `smr_lo_hz` instead of the guard's `low_hi_hz`, so the chime and
+    its rule are unchanged. COST: `low_guard_uv` is their first control seeded
+    in the adaptive style (their default), and refrain fails closed on a seed
+    it could not take, so a skipped or cut-short warm-up now silences the
+    whole session unless the host sets `low_guard_uv`.
+    `tools/score_burst_trigger.py` replays with the warm-up skipped and does
+    not set it yet, so it cannot re-measure these two files until it does.
+  - The seven-recording replay figures in the SMR consolidated headers, and
+    the corpus figures in `smr_burst` and `smr_spindle`, predate the fix and
+    need a re-run.
+
 ## 0.9.0 — one held chime, held thresholds, latency first
 
 ### Changed

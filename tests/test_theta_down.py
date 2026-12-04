@@ -767,7 +767,8 @@ _GUARD = re.compile(
     r'  inhibit "(?P=g)" \{\n'
     r'    metric    = hold_for\(condition: above\("(?P=env)", "(?P=g)_guard_t"\), duration: guard_debounce\)\n'
     r'    threshold = absolute\(value: 0\.5\)\n'
-    r'    action    = (?P<action>mute\([^\n]*\))\n'
+    r'    action    = (?P<action>mute\([^\n]*\)|flag\(\))\n'
+    r'(?P<kind>    kind      = "artifact"\n)?'
     r'  \}',
     re.S,
 )
@@ -780,7 +781,10 @@ def _undebounced(src: str, style: str = "adaptive") -> str:
     pair becomes a plain inhibit: `linear(<envelope>)` against that style's
     limit, same action. In "adaptive" style this is the pre-debounce (R4)
     form of the high-beta and theta guards; the muscle guard keeps its new
-    50-100 Hz envelope (its old `bandpower` form is not reproduced).
+    50-100 Hz envelope (its old `bandpower` form is not reproduced). A
+    flagging guard (smr_consolidated's 8-10 Hz `low`, a `flag()` with
+    `kind = "artifact"`) keeps its action and kind; in "adaptive" style it is
+    the pre-1.5.0 form of that guard, its band edge apart.
     """
     out, n = _GUARD.subn(
         lambda m: (
@@ -788,6 +792,7 @@ def _undebounced(src: str, style: str = "adaptive") -> str:
             f'    metric    = linear("{m.group("env")}", midpoint: 0 uV, slope: 1)\n'
             f'    threshold = {m.group("type")}\n'
             f'    action    = {m.group("action")}\n'
+            f'{m.group("kind") or ""}'
             f'  }}'
         ),
         _one_style(src, style),

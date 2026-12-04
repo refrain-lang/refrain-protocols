@@ -4,7 +4,7 @@ Companion guide for `smr_consolidated.refrain`.
 
 ## Status
 
-- Version 1.4.0, `status = "draft"`, evidence tier `exploratory`.
+- Version 1.5.0, `status = "draft"`, evidence tier `exploratory`.
 - Needs Refrain 0.28 or later (the session's repeating blocks). A host on
   an older engine cannot load it.
 - Untested in training: no one has trained on this version. What is
@@ -12,6 +12,8 @@ Companion guide for `smr_consolidated.refrain`.
   signals, not any effect of training.
 - 1.3.0 changes what an existing user hears (a chime, held thresholds), as
   1.2.0 did: see "Revision history" below and `CHANGELOG.md`.
+- 1.5.0 changes when reward credit and the chime pause (the 8-10 Hz guard,
+  below); the tone is unaffected.
 
 ## Purpose
 
@@ -35,7 +37,7 @@ than SMR - muscle, fast arousal activity, large slow activity.
   rate whatever the brain does, so it can reward without learning.
 - Reward: credited whenever SMR is over threshold (a 4 ms de-bounce, no
   duration criterion).
-- Guards (each described below): muscle, high-beta, theta, 8-12 Hz, eye
+- Guards (each described below): muscle, high-beta, theta, 8-10 Hz, eye
   movement, drowsiness (off by default).
 
 ## Session flow
@@ -57,10 +59,26 @@ Refrain has no refractory period of its own), so at most 6 a minute. When a
 guard cuts the tone it goes silent, and a muted burst does not chime; when the
 guard lets go the tone comes back (after a 200 ms release).
 
-Open, not changed in 1.3.0: the 8-12 Hz shoulder only pauses credit, so
-alpha/mu leaking into the SMR band can still make the tone louder. A volume
+Open, not changed in 1.3.0 or 1.5.0: the alpha shoulder only pauses credit,
+so alpha/mu leaking into the SMR band can still make the tone louder. A volume
 factor on the shoulder was tried and withdrawn (see the protocol header); it
 needs tuning on recordings.
+
+**The 8-10 Hz guard (since 1.5.0).** Until 1.5.0 this guard watched 8-12 Hz
+against a rolling percentile, and it paused credit for two reasons that had
+nothing to do with alpha. Its band ended at 12 Hz, where SMR starts, so part of
+a strong SMR burst leaked into it and it paused credit on the trainee's best
+bursts (and stopped their chime). And a rolling 85th percentile is crossed
+about 15% of the time whatever the trainee does. Now the band is 8-10 Hz (a
+2 Hz gap below SMR, read on the engine's weighted envelope design at 320 ms,
+because the library refuses a tapered 320 ms reading on so narrow a band), and
+by default its limit is 2x its warm-up level, held, like the high-beta guard.
+The live run below used a tapered reading of the same band; on synthetic input
+the weighted one lets in less SMR and reacts to alpha about 25 ms later. In synthetic tests a strong SMR burst at 12.5 Hz
+had some guard on 32-95% of the 4 s after it before, and 2-5% after; in one
+short live run the guard was on 8% of the time against 16% before (not a
+paired comparison: see the protocol header). In adaptive guard style it still
+uses the rolling percentile.
 
 What each guard does, in plain words:
 
@@ -69,12 +87,13 @@ What each guard does, in plain words:
 | Muscle | 65-100 Hz activity (jaw, face, neck tension) | silence | 1.5x its warm-up level, held |
 | High-beta | 16-30 Hz activity | silence | 2x its warm-up level, held |
 | Theta | 4-7 Hz activity | silence | 3x its warm-up level, held |
-| 8-12 Hz | the band just below SMR | nothing - it pauses reward credit only | rolling percentile |
+| 8-10 Hz | alpha, just below SMR (a 2 Hz gap) | nothing - it pauses reward credit and the chime only | 2x its warm-up level, held |
 | Eye movement | 1.3-4 Hz slow activity (blinks, eye movements) | nothing - it pauses reward credit only | 2x its warm-up level, held |
 | Drowsiness (off) | a 30 s average of theta | silence | 1.4x its warm-up level, held |
 
-Every cutting guard waits for its activity to last `guard_debounce` (100 ms)
-before cutting, so brief flickers do not chop the tone.
+Every guard but the eye guard waits for its activity to last `guard_debounce`
+(100 ms) before acting, so brief flickers do not chop the tone or pause
+credit.
 
 ## Controls
 
@@ -84,18 +103,20 @@ else is Advanced. Settings that matter most:
 | Control | Default | What changing it does |
 | --- | --- | --- |
 | `smr_reward_pct` | 40 (shown as 60% reward rate) | how often SMR counts as over threshold |
-| `guard_style` | baseline | high-beta and theta: "baseline" holds a limit from the warm-up; "adaptive" uses a rolling percentile that re-centres within seconds |
+| `guard_style` | baseline | high-beta, theta and 8-10 Hz: "baseline" holds a limit from the warm-up; "adaptive" uses a rolling percentile that re-centres within seconds |
 | `emg_guard_style` | baseline | the same choice for the muscle guard |
 | `hbeta_guard_margin`, `theta_guard_margin`, `emg_guard_margin` | 2.0, 3.0, 1.5 | how far over its warm-up level a guard's reading must go to cut the tone; live - raise it to release a guard that will not let go |
+| `low_guard_margin` | 2.0 | how far over its warm-up level the 8-10 Hz reading must go to pause credit (baseline guard style); live |
 | `*_guard_uv` | seeded from the warm-up | the guard's base level (its warm-up median); the limit is this times the margin; live |
-| `hbeta_inhibit_rate`, `theta_inhibit_rate`, `artifact_strictness` | 95, 95, 95 | the rolling percentile in adaptive style only - they do nothing in the default held style |
+| `hbeta_inhibit_rate`, `theta_inhibit_rate`, `low_inhibit_rate`, `artifact_strictness` | 95, 95, 85, 95 | the rolling percentile in adaptive style only - they do nothing in the default held style |
+| `low_lo_hz`, `low_hi_hz` | 8 Hz, 10 Hz | the 8-10 Hz guard's band; fixed when compiled. Moving the top edge back toward 12 Hz lets SMR bursts leak in again |
 | `guard_debounce` | 100 ms | how long an excursion must last before a guard cuts the tone; fixed when compiled |
 | `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); the margin is live |
 | `drowsy_guard`, `drowsy_margin`, `drowsy_window` | off, 1.4, 30 s | the drowsiness guard; off unless chosen |
 | `artifact_guard` | on | "off" disables the muscle guard entirely |
 | `block_len`, `block_count` | 5 min, 4 | session length; fixed when compiled |
 
-Seeded values (`*_guard_uv`, `eye_guard_uv`, `drowsy_guard_uv`,
+Seeded values (`*_guard_uv` including `low_guard_uv`, `eye_guard_uv`, `drowsy_guard_uv`,
 `smr_threshold_uv`) are measured over the last 60 s of the warm-up; their
 written defaults are used only if the warm-up is skipped (see the notes below
 for what that costs).
@@ -123,17 +144,20 @@ only pulls a rate set far from the target back in.
 
 **Target: 50-75%** of clean training time with SMR above its line, the library
 default. The design rate (60%) is inside it; reward held 58-61% on the seven
-recordings, and SMR was above its line about 60% of the time live. The 8-12 Hz
+recordings, and SMR was above its line about 60% of the time live. The 8-10 Hz
 and eye guards only pause credit, so autopilot does not count their pauses
 against reward; it reports them as guard activity.
 
 **Guards.** Each has a ceiling on the share of training time it is on, and a
 plain message shown when it is over (for example "Blinks or eye movements are
 pausing credit often. Ask the trainee to rest their gaze on one point; check
-the electrode is not moving."): muscle, high-beta, theta, drowsiness and eye
-15%; the 8-12 Hz guard 25%, because at its default rate it is on about 15% of
-the time by design (live 14-18%), and a 15% ceiling would hold advice back on a
-normal session about half the time.
+the electrode is not moving."): 15% for every guard. In 1.4.0 the 8-12 Hz
+guard had 25%, because its rolling percentile kept it on about 15% of the time
+by design (live 14-18%). Since 1.5.0 its limit is held from the warm-up, so it
+is no longer on a fixed share of the time (live 8% in one run), and it has the
+same 15% as the others. In adaptive guard style it is still on up to about 15%
+by design, so autopilot may hold on it there; its message says to raise the
+8-10 Hz inhibit rate in that style.
 
 **Provenance tier: exploratory.** The numbers come from the design rate, the
 recordings above and one trainee's five-minute live runs at Cz, and need
@@ -227,6 +251,12 @@ of training.
 
 ## Revision history
 
+- 1.5.0 (2026-12-04): the 8-12 Hz guard becomes the 8-10 Hz guard: band top
+  edge 12 -> 10 Hz, and in baseline guard style a limit held from the warm-up
+  (`low_guard_uv` x `low_guard_margin`, 2.0) instead of a rolling percentile;
+  still pauses credit only. Autopilot's ceiling for it 25% -> 15%. The
+  seven-recording figures in the header predate this and need a re-run. See
+  "The 8-10 Hz guard" and `CHANGELOG.md`.
 - 1.4.0 (2026-12-04): an autopilot policy, suggest-only: the reward check is
   named "smr"; `smr_reward_pct` (adaptive) and `smr_threshold_uv` (baseline)
   carry knobs; target 50-75%; a ceiling and message for every guard. See

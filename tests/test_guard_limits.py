@@ -16,6 +16,11 @@ muscle guard (both) - compares its envelope with a limit:
 `emg_guard_margin`; rolling, the smoothed envelope against its
 `artifact_strictness` percentile.
 
+Since smr_consolidated 1.5.0 its 8-10 Hz guard (`low`) takes its limit the
+same way (`guard_style`; margin 2.0), though it only flags: it is in the
+structural and seeding checks below (LIMITS), not the tone-cutting ones
+(FILES / CASES); its own behaviour is in test_smr_consolidated.py.
+
 Both keep the `guard_debounce` hold. A held limit does not re-centre, which is
 the point (sustained tension stays cut) and the risk (a guard that latches);
 both are pinned here. Engine tests run on both backends; helpers are shared
@@ -44,8 +49,11 @@ FILES = {
     "theta_down": ["hbeta", "emg"],
     "smr_consolidated": ["hbeta", "theta", "emg"],
 }
-ENVELOPE = {"hbeta": "high_beta_envelope", "theta": "theta_envelope", "emg": "emg_smooth"}
-MARGIN = {"hbeta": 2.0, "theta": 3.0, "emg": None}  # emg: EMG_DEFAULT_MARGIN
+# Every guard whose limit follows a style control, flagging ones included.
+LIMITS = {**FILES, "smr_consolidated": [*FILES["smr_consolidated"], "low"]}
+ENVELOPE = {"hbeta": "high_beta_envelope", "theta": "theta_envelope", "emg": "emg_smooth",
+            "low": "low_envelope"}
+MARGIN = {"hbeta": 2.0, "theta": 3.0, "emg": None, "low": 2.0}  # emg: EMG_DEFAULT_MARGIN
 WARMUP = (WARMUP_S, 5.0, 3.0, 1.5)
 RUN = (60.0, 8.0, 1.5, 0.5)
 CASES = [(f, g) for f, gs in FILES.items() for g in gs]
@@ -80,7 +88,7 @@ def test_guard_style_defaults_to_baseline_and_the_limits_are_live(name):
     assert (sorted(emg.choices), emg.default_mode) == (["adaptive", "baseline"], EMG_DEFAULT_STYLE)
     j = ir_to_json_obj(ir)
     listed = {e["value"] for e in j["meta"]["advanced_controls"]["elements"]}
-    for g in FILES[name]:
+    for g in LIMITS[name]:
         c = ir.controls[f"{g}_guard_uv"]
         assert c.live_tunable is True, g
         assert c.seed is not None and c.seed.from_entity == f"derive/{ENVELOPE[g]}", g
@@ -108,7 +116,7 @@ def test_guard_limits_come_from_the_warmup_and_hold(name, backend):
     run_at = s["_state"].index("run")
     assert run_at == WARMUP_S * FS
     seed_from = run_at - 60 * FS
-    for g in FILES[name]:
+    for g in LIMITS[name]:
         want = float(np.median(s[ENVELOPE[g]][seed_from:run_at]))
         got = float(s[f"{g}_guard_t"][run_at])
         default = _num(j["controls"][f"{g}_guard_uv"]["default"])
@@ -134,7 +142,7 @@ def test_a_warmup_transient_does_not_inflate_the_limits(name, backend):
     clean = _run(ir, x, backend)
     hit = _run(ir, bumped, backend)
     run_at = WARMUP_S * FS + FS
-    for g in FILES[name]:
+    for g in LIMITS[name]:
         c, h = float(clean[f"{g}_guard_t"][run_at]), float(hit[f"{g}_guard_t"][run_at])
         assert h == pytest.approx(c, rel=0.10), (g, c, h)
 
