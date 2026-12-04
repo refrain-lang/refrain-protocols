@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0 — one held chime, held thresholds, latency first
+
 ### Changed
 - **`smr_consolidated` 1.3.0 (and `smr_consolidated_weighted` 1.1.0, which
   follows it) and `lowbeta_up_alpha_down_volume` 1.3.0: the reward strategy,
