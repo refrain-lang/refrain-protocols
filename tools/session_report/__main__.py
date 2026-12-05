@@ -1,7 +1,7 @@
 """Report how a saved feedback session's protocol behaved.
 
     python -m tools.session_report <session folder> [--protocol PATH | --protocols-ref REF]
-                                   [--compare PATH ...] [--json OUT]
+                                   [--compare PATH ...] [--mains HZ] [--json OUT]
 
 The report leads with the one thing that decides whether to believe the rest: did
 the replay do what ran live. Then it says which protocol file and which refrain
@@ -12,6 +12,15 @@ numbers, per protocol: reward, true target episodes and latency, mutes against
 an independent muscle measure, threshold drift, envelope lag, and the views a
 protocol declares for itself. Every figure is measured after warmup, and the
 header says which span that excluded and where that span was read from.
+
+The EEG replayed is not raw.xdf as stored: it goes through the recorder's own
+engine-input conditioning first -- a causal 0.5 Hz high-pass (4th-order
+Butterworth, primed at the first sample) and a mains notch at ``--mains`` Hz
+(default 60; ``iirnotch``, Q 30) -- run per channel over the whole recording and
+re-split on the recorded chunk boundaries (session_report.conditioning, shared with
+tools/guard_replay.py). Every protocol replayed and the muscle measure read that
+conditioned signal, because that is what the live engine read. Without it a
+recording's DC offset (BrainBit Flex: tens of thousands of uV) reads as signal.
 
 ``--json`` writes the same content, so a later report can be diffed against this
 one. Nothing from a session is copied anywhere else.
@@ -40,6 +49,9 @@ from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.parser import ParseError  # noqa: E402
 from refrain.resolver import ResolveError  # noqa: E402
 
+from session_report.conditioning import (  # noqa: E402
+    DEFAULT_MAINS_HZ, HIGHPASS_HZ, HIGHPASS_ORDER, NOTCH_Q,
+)
 # _share and _per_min are imported rather than reimplemented so that every rate and share
 # in the report, printed or stored, obeys the one zero-denominator rule.
 from session_report.metrics import (  # noqa: E402
@@ -140,9 +152,13 @@ def _replay_protocol(session, path: Path, muscle, *, follow_log: bool):
 
 
 def build_report(folder: Path, *, protocol: Path | None = None, protocols_ref: str | None = None,
-                 compare=(), repo: Path = REPO) -> dict:
-    """Load, replay, reconcile and measure a session; return the whole report as data."""
-    session = load_session(Path(folder))
+                 compare=(), repo: Path = REPO, mains: float = DEFAULT_MAINS_HZ) -> dict:
+    """Load, replay, reconcile and measure a session; return the whole report as data.
+
+    The EEG is conditioned as the recorder conditions the engine's input (notch at
+    ``mains`` Hz) before anything reads it, the muscle measure included.
+    """
+    session = load_session(Path(folder), mains=mains)
     source = "given with --protocol"
     if protocol is None:
         ref = protocols_ref if protocols_ref is not None else recorder_pinned_ref()
@@ -151,8 +167,8 @@ def build_report(folder: Path, *, protocol: Path | None = None, protocols_ref: s
         sha = hashlib.sha256(Path(protocol).read_bytes()).hexdigest()
 
     samples = sum(len(c) for c in session.chunks)
-    raw = np.concatenate(session.chunks) if session.chunks else np.zeros((0, 1))
-    muscle = muscle_episodes(raw, session.fs)
+    eeg = np.concatenate(session.chunks) if session.chunks else np.zeros((0, 1))
+    muscle = muscle_episodes(eeg, session.fs)
     band = muscle_band(session.fs)
 
     own, replay = _replay_protocol(session, Path(protocol), muscle, follow_log=True)
@@ -179,6 +195,8 @@ def build_report(folder: Path, *, protocol: Path | None = None, protocols_ref: s
             "refrain_version": refrain.__version__,
             "live_refrain_version": None,       # REC-26: the recorder does not save it yet
             "reconciliation_tolerance_cap_samples": tolerance,
+            "conditioning": {"highpass_hz": HIGHPASS_HZ, "highpass_order": HIGHPASS_ORDER,
+                             "notch_hz": mains, "notch_q": NOTCH_Q},
             "gates": {"events": EVENTS_MIN, "outputs": OUTPUTS_MIN, "telemetry": TELEMETRY_MIN,
                       "coverage_margin_s": COVERAGE_MARGIN_S},
         },
@@ -242,6 +260,7 @@ def _provenance(doc: dict) -> list[str]:
     band = f"{muscle['band_hz'][0]:g}-{muscle['band_hz'][1]:g} Hz" if muscle["band_hz"] else "none at this sample rate"
     window = entry.get("window") or [0, 0]
     fs = session["fs"]
+    cond = tool["conditioning"]
     lines = [
         f"  gates: dings >= {EVENTS_MIN:.0%}, output values >= {OUTPUTS_MIN:.0%}, "
         f"telemetry >= {TELEMETRY_MIN:.0%}, coverage within {COVERAGE_MARGIN_S:g} s of the end; "
@@ -256,6 +275,9 @@ def _provenance(doc: dict) -> list[str]:
         f"    sha256 {entry['sha256']} — {entry['head']}",
         f"  replay refrain version: {tool['refrain_version']}; live refrain version: not recorded "
         "(the recorder does not save it yet)",
+        f"  EEG replayed as the engine read it: high-passed at {cond['highpass_hz']:g} Hz "
+        f"(causal, order {cond['highpass_order']}) and notched at {cond['notch_hz']:g} Hz "
+        f"(Q {cond['notch_q']:g})",
         f"  muscle index: {band} power on {muscle['window_ms']:g} ms windows, an episode at "
         f"{muscle['factor']:g}x the recording's median for at least {muscle['window_ms']:g} ms",
         "  a figure printed as -- had nothing to take a share of (no episodes, no muted time, "
@@ -532,6 +554,9 @@ def _parse(argv):
     which.add_argument("--protocols-ref", help="read the default protocol at this git ref instead")
     parser.add_argument("--compare", type=Path, action="append", default=[],
                         help="another design to replay on the same EEG (repeatable)")
+    parser.add_argument("--mains", type=float, default=DEFAULT_MAINS_HZ,
+                        help="mains frequency the EEG is notched at before replay, as the "
+                        f"recorder does (default {DEFAULT_MAINS_HZ:g})")
     parser.add_argument("--json", type=Path, help="write the whole report here as JSON")
     return parser.parse_args(argv)
 
@@ -540,7 +565,7 @@ def main(argv=None) -> int:
     args = _parse(argv)
     try:
         doc = build_report(args.session, protocol=args.protocol, protocols_ref=args.protocols_ref,
-                           compare=args.compare)
+                           compare=args.compare, mains=args.mains)
     except REFUSALS as exc:                   # a refusal, not a crash: say what and stop
         print(f"error: {exc}", file=sys.stderr)
         return 2

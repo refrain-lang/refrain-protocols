@@ -4,6 +4,13 @@
 into one ``Session``. It never requires a footer or a summary file: a session
 that ended uncleanly still loads. Anything the loader doubts is written to
 ``Session.notes`` rather than swallowed.
+
+raw.xdf holds the amplifier's samples from before the recorder's engine-input
+conditioning. ``load_session(folder, mains=60)`` applies that conditioning
+(session_report.conditioning: causal 0.5 Hz high-pass primed at the first sample,
+then a mains notch) per channel over the whole recording and re-splits it on the
+recorded chunk boundaries, so ``Session.chunks`` is what the engine saw live.
+Without ``mains`` the chunks are the raw samples.
 """
 from __future__ import annotations
 
@@ -23,6 +30,7 @@ from refrain.ir_json import ir_to_json_obj
 from refrain.resolver import resolve
 
 from measure_envelopes import montage_channels
+from session_report.conditioning import condition_chunks
 from session_report.xdf_chunks import read_xdf_items
 
 # recorder device.model -> bundled refrain amp profile
@@ -49,6 +57,7 @@ class Session:
     telemetry: list[dict]
     notes: list[str] = field(default_factory=list)
     chunk_starts: list[float] = field(default_factory=list)   # XDF timestamp of each chunk's first sample
+    mains_hz: float | None = None    # the notch the chunks were conditioned with; None = raw samples
 
 
 def _read_history(path: Path, notes: list[str]) -> list[dict]:
@@ -73,7 +82,8 @@ def _chunk_for_time(cum_end: np.ndarray, t_s: float, fs: float) -> int:
     return min(int(np.searchsorted(cum_end, n, side="left")), len(cum_end) - 1)
 
 
-def load_session(folder: Path) -> Session:
+def load_session(folder: Path, *, mains: float | None = None) -> Session:
+    """Load a session folder; with ``mains`` (Hz), condition the EEG as the recorder did."""
     folder = Path(folder)
     meta = json.loads((folder / "feedback-session.json").read_text())
     notes: list[str] = []
@@ -102,6 +112,8 @@ def load_session(folder: Path) -> Session:
             chunk_starts.append(float(it.timestamps[0]) if len(it.timestamps) else float("nan"))
         elif it.kind == "marker":
             events.append(TimedEvent(len(chunks) - 1, it.marker))
+    if mains is not None:
+        chunks = condition_chunks(chunks, fs, mains)
 
     history = _read_history(folder / "feedback-history.jsonl", notes)
 
@@ -123,7 +135,7 @@ def load_session(folder: Path) -> Session:
     return Session(meta=meta, fs=fs, channel_names=list(stream.channel_names), chunks=chunks,
                    events=events, history=history,
                    telemetry=[r for r in history if r.get("type") == "telemetry"], notes=notes,
-                   chunk_starts=chunk_starts)
+                   chunk_starts=chunk_starts, mains_hz=mains)
 
 
 def _amp_for(session: Session) -> AmpProfile:
