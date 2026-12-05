@@ -121,7 +121,8 @@ def _session(tmp_path: Path, *, seconds: float = 60.0, controls: bool = False) -
     markers: list[tuple[int, dict]] = [(int(LOWERED["t_s"] * FS), LOWERED)] if controls else []
     first = build_session(tmp_path / "a", fs=FS, channel_names=CHANS, eeg=eeg, chunk=CHUNK,
                           protocol_id="cli_probe", markers=markers, telemetry=[])
-    session = load_session(first)
+    # the live engine read the conditioned signal, so the log it wrote comes from that
+    session = load_session(first, mains=60.0)
     ir, _, chans = resolve_for_session(session, protocol)
     replay = replay_session(session, ir, chans, follow_log=True)
     folder = build_session(tmp_path / "b", fs=FS, channel_names=CHANS, eeg=eeg, chunk=CHUNK,

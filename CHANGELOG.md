@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Fixed
+- **`tools/session_report` replays the EEG the engine read, not raw.xdf as
+  stored.** The recorded samples now go through the recorder's engine-input
+  conditioning first (causal 0.5 Hz 4th-order Butterworth high-pass primed at
+  the first sample, then a mains notch, `iirnotch` Q 30; new `--mains`, default
+  60), per channel over the whole recording and re-split on the recorded chunk
+  boundaries; the muscle measure reads the same signal. BrainBit Flex
+  recordings carry a DC offset of -20,000 to -52,000 uV, which the raw replay
+  read as signal (a weighted SMR warm-up threshold of 541 uV instead of about
+  2 uV), so reconciliation against the live log meant nothing on them. The
+  filter is `condition()` moved from `tools/guard_replay.py` into
+  `tools/session_report/conditioning.py`, which both tools now import;
+  `load_session(folder, mains=...)` applies it, and without `mains` still
+  returns the raw samples.
+
 ## 0.11.0 — low-beta volume trains both bands
 
 ### Changed

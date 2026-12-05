@@ -65,20 +65,12 @@ from scipy import signal as sg
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import refrain  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
+from session_report.conditioning import condition  # noqa: E402
 from session_report.replay import step_through  # noqa: E402
 from session_report.session import _amp_for, load_session  # noqa: E402
 
 CHUNK = 5            # samples: 20 ms at 250 Hz
 GUARDS = ("emg", "hbeta", "theta", "low", "eye", "drowsy")
-
-
-def condition(x: np.ndarray, fs: float, mains: float) -> np.ndarray:
-    """The host's engine-input conditioning: causal 0.5 Hz high-pass, mains notch."""
-    sos = sg.butter(4, 0.5 / (fs / 2), "high", output="sos")
-    y, _ = sg.sosfilt(sos, x, zi=sg.sosfilt_zi(sos) * x[0])
-    b, a = sg.iirnotch(mains, 30, fs)
-    y, _ = sg.lfilter(b, a, y, zi=sg.lfilter_zi(b, a) * y[0])
-    return y
 
 
 def band_noise(n: int, rms: float, fs: float, seed: int) -> np.ndarray:
