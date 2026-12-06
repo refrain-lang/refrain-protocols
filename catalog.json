@@ -28,7 +28,7 @@
       "name": "alpha_theta",
       "draft": true,
       "meta": {
-        "version": "1.4.0",
+        "version": "1.5.0",
         "evidence": "established",
         "description": "Configurable alpha/theta crossover template (Peniston-Kulkosky) \u2014 warmup-seeded crossover target, practitioner-selected site, bands, and thresholds",
         "title": "Deep meditative state \u2014 configurable alpha/theta crossover",
@@ -76,7 +76,7 @@
       "name": "alpha_theta_narrowband",
       "draft": true,
       "meta": {
-        "version": "1.5.0",
+        "version": "1.6.0",
         "evidence": "exploratory",
         "description": "Narrow-band 6-8 Hz theta/9-11 Hz alpha feedback with a live ratio target, continuous hold feedback, and slow/fast guards",
         "title": "Alpha/theta crossover \u2014 narrow-band continuous feedback",
@@ -132,7 +132,7 @@
       "name": "alpha_theta_narrowband_melodic",
       "draft": true,
       "meta": {
-        "version": "1.1.0",
+        "version": "1.2.0",
         "evidence": "exploratory",
         "description": "Narrow-band alpha/theta feedback with gently changing melodic sound and slow/fast guards",
         "title": "Alpha/theta crossover \u2014 narrow-band melodic feedback",
@@ -189,7 +189,7 @@
       "name": "alpha_theta_narrowband_theta_rise",
       "draft": true,
       "meta": {
-        "version": "1.1.0",
+        "version": "1.2.0",
         "evidence": "exploratory",
         "description": "Narrow-band theta-rise continuous feedback, with a separate literal theta-over-alpha crossover and slow/fast guards",
         "title": "Theta rise \u2014 narrow-band continuous feedback",
@@ -245,7 +245,7 @@
       "name": "alpha_up",
       "draft": true,
       "meta": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "evidence": "probable",
         "description": "Configurable alpha (8-12 Hz) up-training template \u2014 practitioner-selected site, bands, and thresholds",
         "title": "Calm the mind \u2014 configurable alpha training",
@@ -281,7 +281,7 @@
       "name": "beta_attention",
       "draft": true,
       "meta": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "evidence": "probable",
         "description": "Configurable lo-beta (15-18 Hz) up-training template \u2014 practitioner-selected site, bands, and thresholds",
         "title": "Beta attention training \u2014 configurable",
@@ -405,7 +405,7 @@
       "name": "high_beta_down",
       "draft": true,
       "meta": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "evidence": "probable",
         "description": "Configurable high-beta (22-30 Hz) down-training template \u2014 practitioner-selected site and thresholds",
         "title": "Ease over-arousal \u2014 configurable",
@@ -1200,7 +1200,7 @@
       "name": "lowbeta_up_alpha_down_volume",
       "draft": true,
       "meta": {
-        "version": "1.6.0",
+        "version": "1.7.0",
         "chime_min_interval_s": 20.0,
         "evidence": "exploratory",
         "description": "Low-beta (13-15 Hz) up and alpha (8-12 Hz) down on one electrode as a continuous volume: loudness follows both bands smoothly instead of switching a tone on and off; a high-beta (20-30 Hz) guard mutes it",
@@ -1296,7 +1296,7 @@
       "name": "smr",
       "draft": true,
       "meta": {
-        "version": "1.0.0",
+        "version": "1.1.0",
         "evidence": "established",
         "description": "Configurable SMR (12-15 Hz) up-training template \u2014 practitioner-selected site, bands, and thresholds",
         "title": "SMR training \u2014 configurable",
@@ -1336,7 +1336,7 @@
       "name": "smr_burst",
       "draft": true,
       "meta": {
-        "version": "1.2.0",
+        "version": "1.3.0",
         "evidence": "exploratory",
         "description": "SMR (12-16 Hz) up-training on one 160 ms weighted envelope: a continuous tone, plus a chime on bursts that clear a median-relative bar and dominate the 8-12 Hz shoulder",
         "title": "SMR training - burst-marked feedback",
@@ -1406,7 +1406,7 @@
       "name": "smr_consolidated",
       "draft": true,
       "meta": {
-        "version": "1.6.0",
+        "version": "1.7.0",
         "chime_min_interval_s": 10.0,
         "evidence": "exploratory",
         "description": "SMR (12-16 Hz) up-training on one declared-latency envelope, rewarded continuously - practitioner-selected site, bands, and thresholds",
@@ -1470,7 +1470,7 @@
       "name": "smr_consolidated_weighted",
       "draft": true,
       "meta": {
-        "version": "1.4.0",
+        "version": "1.5.0",
         "chime_min_interval_s": 10.0,
         "evidence": "exploratory",
         "description": "SMR (12-16 Hz) up-training on one fast, weighted declared-latency envelope (200 ms), rewarded continuously - practitioner-selected site, bands, and thresholds",
@@ -1534,7 +1534,7 @@
       "name": "smr_spindle",
       "draft": true,
       "meta": {
-        "version": "1.2.0",
+        "version": "1.3.0",
         "evidence": "exploratory",
         "description": "SMR spindle (12-16 Hz) up-training on declared-latency envelopes - practitioner-selected site, bands, and thresholds",
         "title": "SMR spindle training",
@@ -1580,7 +1580,7 @@
       "name": "theta_down",
       "draft": true,
       "meta": {
-        "version": "1.1.0",
+        "version": "1.2.0",
         "evidence": "exploratory",
         "description": "Theta (4-7 Hz) down-training on one declared-latency envelope, with a continuous tone that grows as theta falls - practitioner-selected site and thresholds",
         "title": "Theta training - continuous feedback",
