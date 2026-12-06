@@ -42,6 +42,7 @@ from test_theta_down import (  # noqa: E402
     BRAINBIT, FS, WARMUP_S, _backends, _debounce_samples, _longest_run, _one_style, _run,
     _signal, _window,
 )
+from switches import split  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 EEG = ROOT / "protocols" / "eeg"
@@ -64,9 +65,10 @@ EMG_DEFAULT_STYLE = "baseline"
 EMG_DEFAULT_MARGIN = 1.5
 
 
-def _ir(name: str, src: str | None = None, **bindings):
+def _ir(name: str, src: str | None = None, **choices):
+    """Modes are bound; on/off switches (`artifact_guard`) are compile-time settings."""
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(EEG / f"{name}.refrain"))
-    return resolve(ast, BRAINBIT, bindings=bindings or None)
+    return resolve(ast, BRAINBIT, **split(choices))
 
 
 def _add(x: np.ndarray, at_s: float, dur_s: float, hz: float, uv: float, *, hann: bool) -> None:
@@ -304,6 +306,10 @@ def test_artifact_guard_off_never_trips_the_muscle_guard(name, style, backend):
                  fine=(WARMUP_S + 4.0, WARMUP_S + 15.0))
         fired = _window(s, WARMUP_S, WARMUP_S + 15.0)["inhibit/emg"].any()
         assert bool(fired) == expect, (guard, style)
+    # The same switch thrown at run time, before start, on the default program.
+    s = _run(_ir(name, emg_guard_style=style), x, backend, controls={"artifact_guard": 0.0},
+             fine=(WARMUP_S + 4.0, WARMUP_S + 15.0))
+    assert not _window(s, WARMUP_S, WARMUP_S + 15.0)["inhibit/emg"].any(), ("set_control off", style)
 
 
 # A steady contact: the whole session one stationary signal (warm-up equal to

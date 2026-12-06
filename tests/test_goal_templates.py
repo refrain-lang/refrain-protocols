@@ -31,6 +31,8 @@ refrain = pytest.importorskip("refrain")
 from refrain.amp_profile import load_amp_profile  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
 
+from switches import arg, assert_switch, leaves  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 PROF = Path(refrain.__file__).parent / "amp_profiles"
 BRAINBIT = load_amp_profile(PROF / "brainbit_flex.json")
@@ -291,20 +293,26 @@ def test_alpha_theta_reward_rate_default():
 
 def test_alpha_theta_delta_guard_is_loose_and_on_by_default():
     ir = _resolve("alpha_theta", Q21)
-    assert ir.controls["delta_guard"].default_mode == "on"
+    assert_switch(ir, "delta_guard", True)  # a live switch since 1.5.0, not a mode
     assert ir.controls["delta_inhibit_rate"].default.value == 99
 
     delta = ir.inhibits["delta"]
-    target_pct = next(a for a in delta.threshold.args if a.name == "target_pct")
-    assert target_pct.value.target == "control/delta_inhibit_rate"
+    got = leaves(arg(delta.threshold, "target_pct"))
+    assert {"control/delta_guard", "control/delta_inhibit_rate"} <= got, got
     assert delta.action_kind == "mute"
 
 
 def test_alpha_theta_delta_guard_can_be_disabled():
-    ir = _resolve("alpha_theta", Q21, bindings={"delta_guard": "off"})
-    delta = ir.inhibits["delta"]
-    target_pct = next(a for a in delta.threshold.args if a.name == "target_pct")
-    assert target_pct.value.value == 100
+    # Off pins the percentile at 100. Since 1.5.0 the switch chooses that at
+    # run time inside one program (it was a mode whose "off" program had a
+    # literal 100), so both the guard's inhibit and its visible reference line
+    # must carry the off value next to the live rate.
+    ir = _resolve("alpha_theta", Q21)
+    for call in (ir.inhibits["delta"].threshold, ir.thresholds["delta_t"].threshold_call):
+        got = leaves(arg(call, "target_pct"))
+        assert {"control/delta_guard", "control/delta_inhibit_rate", 100} <= got, got
+    src = (EEG / "alpha_theta.refrain").read_text()
+    resolve(refrain.parse(src), amp=Q21, settings={"delta_guard": False})
 
 
 def test_alpha_theta_site_binds_to_every_posterior_group_member():

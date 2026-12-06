@@ -31,6 +31,7 @@ import pytest
 refrain = pytest.importorskip("refrain")
 from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
+from switches import assert_switch, split  # noqa: E402
 
 from test_declared_latency import _chain, _num  # noqa: E402
 from test_theta_down import (  # noqa: E402
@@ -70,7 +71,7 @@ def _without(src: str, block: str) -> str:
 def _source_without_guard() -> str:
     """The file with its eye-guard derive and inhibit removed.
 
-    What `eye_guard = "off"` must be indistinguishable from. The two controls
+    What `eye_guard` switched off must be indistinguishable from. The two controls
     stay declared (they feed nothing once the inhibit is gone).
     """
     src = PATH.read_text()
@@ -90,7 +91,7 @@ def _blink(blink_uv: float, backend: str, *, src: str | None = None, **bindings)
         at = int(BLINK_AT * FS)
         x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(PATH))
-    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", **bindings})
+    ir = resolve(ast, BRAINBIT, **split({"artifact_guard": "off", **bindings}))
     s = _run(ir, x, backend, fine=BLINK_WINDOW)
     assert s["_state"][int(BLINK_AT * FS)] == "run"
     return s
@@ -100,9 +101,9 @@ def _after_onset(s: dict, seconds: float) -> dict:
     return _window(s, BLINK_AT, BLINK_AT + seconds)
 
 
-def test_version_is_1_5_0():
+def test_version_is_1_7_0():
     ir = ir_to_json_obj(resolve(refrain.parse_file(str(PATH)), Q21))
-    assert ir["meta"]["version"]["value"] == "1.6.0"
+    assert ir["meta"]["version"]["value"] == "1.7.0"
 
 
 def test_the_threshold_is_held_from_the_warm_up_by_default():
@@ -135,7 +136,7 @@ def test_each_sustained_burst_chimes_once(backend):
     # SMR above its held threshold for 20 s, down for 5 s, up again: one chime
     # for each stretch, not one per crossing and not a stream through the hold.
     x = _signal([WARMUP, RUN, (5.0, 1.0, 1.5, 0.5), RUN])
-    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, bindings={"artifact_guard": "off"})
+    ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT, **split({"artifact_guard": "off"}))
     s = _run(ir, x, backend)
     chime = np.asarray(s["output/audio_chime"], dtype=float) > 0
     onsets = np.flatnonzero(np.diff(chime.astype(int)) == 1) / FS
@@ -170,8 +171,7 @@ def test_eye_guard_block_is_the_same_as_theta_down():
     assert block(PATH) == block(THETA_DOWN)
     for path in (PATH, THETA_DOWN):
         ir = resolve(refrain.parse_file(str(path)), Q21)
-        guard = ir.controls["eye_guard"]
-        assert (guard.choices, guard.default_mode) == (("on", "off"), "on"), path.name
+        assert_switch(ir, "eye_guard", True)  # a live switch, not a mode, since refrain 0.31
         listed = {e["value"] for e in ir_to_json_obj(ir)["meta"]["advanced_controls"]["elements"]}
         assert {"eye_guard", "eye_guard_margin", "eye_guard_uv"} <= listed, path.name
 
@@ -230,7 +230,7 @@ def _blink_holds(smr_uv: float, backend: str, eye_guard: str) -> np.ndarray:
     x[at: at + n] += 100.0 * np.sin(np.pi * np.arange(n) / n) ** 2
     ir = resolve(
         refrain.parse_file(str(PATH)), BRAINBIT,
-        bindings={"artifact_guard": "off", "eye_guard": eye_guard},
+        **split({"artifact_guard": "off", "eye_guard": eye_guard}),
     )
     s = _run(ir, x, backend, fine=BLINK_WINDOW)
     return _after_onset(s, 2.0)["reward.event.holds"] > 0.5
@@ -289,7 +289,7 @@ def _theta_run(theta_uv: float, backend: str, *, src: str | None = None) -> dict
     # inside the ~6 s an adaptive 95th percentile needs to chase a step.
     x = _signal([WARMUP, (4.0, 8.0, theta_uv, 0.5)])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(PATH))
-    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off"})
+    ir = resolve(ast, BRAINBIT, **split({"artifact_guard": "off"}))
     s = _run(ir, x, backend, fine=(WARMUP_S, WARMUP_S + 4.0))
     assert s["_state"][WARMUP_S * FS] == "run"
     return s
@@ -360,7 +360,7 @@ def test_a_theta_crossing_shorter_than_the_debounce_does_not_cut_the_tone(backen
     # Adaptive guard style: the debounce mechanics against the rolling limit
     # (see test_theta_down's note on _ADAPTIVE).
     ir = resolve(refrain.parse_file(str(PATH)), BRAINBIT,
-                 bindings={"artifact_guard": "off", "guard_style": "adaptive"})
+                 **split({"artifact_guard": "off", "guard_style": "adaptive"}))
     s = _window(_run(ir, x, backend, fine=(at - 0.5, at + 3.0)), at - 0.5, at + 3.0)
     _, run = _longest_run(s["theta_guard_level"] > s["theta_guard_t"])
     assert 0 < run < _debounce_samples(ir), run
@@ -405,8 +405,7 @@ def test_minimum_debounce_is_the_undebounced_file(backend, style):
                 x[at: at + n] += blink_uv * np.sin(np.pi * np.arange(n) / n) ** 2
             ast = refrain.parse(src)
             ir = resolve(ast, BRAINBIT,
-                         bindings={"artifact_guard": "off", **{k: style for k in styles}},
-                         settings=settings)
+                         **split({"artifact_guard": "off", **{k: style for k in styles}}, settings))
             return _run(ir, x, backend, fine=BLINK_WINDOW)
 
         a = run(PATH.read_text(), {"guard_debounce": 0.004})

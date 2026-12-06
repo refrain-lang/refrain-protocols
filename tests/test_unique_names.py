@@ -52,6 +52,7 @@ def test_the_check_sees_a_duplicate():
     start = src.index('  inhibit "emg" {')
     end = src.index("  }\n", start) + 4
     doubled = src[:end] + src[start:end] + src[end:]
-    ctl = "    eye_guard = mode {"
+    ctl = "    eye_guard = boolean {"
+    assert ctl in doubled
     doubled = doubled.replace(ctl, '    eye_guard_uv = voltage { default = 9 uV; range = (5 uV, 200 uV); label = "x" }\n' + ctl, 1)
     assert _duplicates(doubled) == ["control eye_guard_uv", "inhibit emg"]

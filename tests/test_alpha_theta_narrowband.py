@@ -136,7 +136,7 @@ def test_authored_theta_rise_changes_early_texture_before_ratio_target(backend):
     brainbit = load_amp_profile(
         str(Path(__import__("refrain").__file__).parent / "amp_profiles" / "brainbit_flex.json")
     )
-    ir = resolve(parse(source), amp=brainbit, bindings={"slow_guard": "off", "fast_guard": "off"})
+    ir = resolve(parse(source), amp=brainbit, settings={"slow_guard": False, "fast_guard": False})
     evaluator = Evaluator.live(
         ir, sample_rate_hz=250, channel_names=("Pz",),
         record_streams=True, backend=backend,
@@ -169,7 +169,7 @@ def test_fast_guard_catches_a_burst_without_muting_a_gradual_rise(backend):
     brainbit = load_amp_profile(
         str(Path(__import__("refrain").__file__).parent / "amp_profiles" / "brainbit_flex.json")
     )
-    ir = resolve(parse(source), amp=brainbit, bindings={"slow_guard": "off"})
+    ir = resolve(parse(source), amp=brainbit, settings={"slow_guard": False})
     evaluator = Evaluator.live(
         ir, sample_rate_hz=250, channel_names=("Pz",),
         record_streams=True, backend=backend,

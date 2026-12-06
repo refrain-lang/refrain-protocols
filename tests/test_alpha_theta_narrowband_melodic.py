@@ -82,7 +82,7 @@ def test_melodic_approach_has_an_audible_floor_before_crossover():
         "duration = 2 min;  output_muted = true",
         "duration = 2 s;  output_muted = true", 1,
     ).replace("window = 60 s; target_pct = 50", "window = 1 s; target_pct = 50")
-    ir = resolve(parse(source), amp=AMP, bindings={"slow_guard": "off", "fast_guard": "off"})
+    ir = resolve(parse(source), amp=AMP, settings={"slow_guard": False, "fast_guard": False})
     evaluator = Evaluator.live(
         ir, sample_rate_hz=250, channel_names=("Pz",),
         record_streams=True, backend="python",

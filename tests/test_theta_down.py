@@ -31,6 +31,7 @@ from refrain.amp_profile import load_amp_profile  # noqa: E402
 from refrain.eval_ import Evaluator  # noqa: E402
 from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
+from switches import split  # noqa: E402
 
 from test_declared_latency import _chain, _floor_violation, _num  # noqa: E402
 
@@ -60,8 +61,9 @@ def _backends() -> list:
     ]
 
 
-def _ir(amp=BRAINBIT, **bindings):
-    return resolve(refrain.parse_file(str(PATH)), amp, bindings=bindings or None)
+def _ir(amp=BRAINBIT, **choices):
+    """Modes are bound; `artifact_guard` / `eye_guard` (switches since 1.2.0) are settings."""
+    return resolve(refrain.parse_file(str(PATH)), amp, **split(choices))
 
 
 def _signal(segments, seed: int = 0) -> np.ndarray:
@@ -353,7 +355,7 @@ def eye_session(path: Path, backend: str, *, blink_uv: float = 0.0, run=None,
         at = int(transient_at * FS)
         x[at: at + int(0.5 * FS)] += 500.0
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
-    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", **bindings})
+    ir = resolve(ast, BRAINBIT, **split({"artifact_guard": "off", **bindings}))
     return _run(ir, x, backend, fine=(WARMUP_S - 20.0, WARMUP_S + 20.0))
 
 
@@ -399,7 +401,7 @@ def assert_eye_margin_scales_the_limit(backend, path):
     """
     rates = {}
     for margin in (1.2, 2.0, 4.0):
-        ir = resolve(refrain.parse_file(str(path)), BRAINBIT, bindings={"artifact_guard": "off"})
+        ir = resolve(refrain.parse_file(str(path)), BRAINBIT, **split({"artifact_guard": "off"}))
         x = _signal([WARMUP, (20.0, 8.0, 1.5, 0.5)]) + eye_floor(len(_signal([WARMUP, (20.0, 8.0, 1.5, 0.5)])))
         s = _run(ir, x, backend, controls={"eye_guard_margin": margin},
                  fine=(WARMUP_S - 20.0, WARMUP_S + 20.0))
@@ -574,7 +576,7 @@ def hold_blink(path: Path, backend: str, *, src: str | None = None,
         m = (t >= MUSCLE_AT) & (t < MUSCLE_AT + 0.2)
         x[m] += 5.0 * np.hanning(m.sum()) * np.sin(2 * np.pi * 75.0 * t[m])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
-    ir = resolve(ast, BRAINBIT, bindings=None if muscle else {"artifact_guard": "off"})
+    ir = resolve(ast, BRAINBIT, **split(None if muscle else {"artifact_guard": "off"}))
     s = _run(ir, x, backend, fine=BLINK_WINDOW)
     assert s["_state"][int(BLINK_AT * FS)] == "run"
     return s
@@ -832,8 +834,7 @@ def _hbeta_burst(dur_s: float, uv: float, backend: str, *, src: str | None = Non
     m = (t >= HB_BURST_AT) & (t < HB_BURST_AT + dur_s)
     x[m] += uv * np.hanning(m.sum()) * np.sin(2 * np.pi * 25.0 * t[m])
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(path))
-    ir = resolve(ast, BRAINBIT, bindings={"artifact_guard": "off", **(bindings or {})},
-                 settings=settings)
+    ir = resolve(ast, BRAINBIT, **split({"artifact_guard": "off", **(bindings or {})}, settings))
     s = _run(ir, x, backend, fine=(HB_BURST_AT - 0.5, HB_BURST_AT + 3.0))
     s["_debounce"] = _debounce_samples(ir)
     return s
@@ -877,7 +878,7 @@ def assert_rate_moves_guard_threshold(backend: str, path: Path, control: str, th
     "adaptive" guard style only.
     """
     ir = resolve(refrain.parse_file(str(path)), BRAINBIT,
-                 bindings={"artifact_guard": "off", "guard_style": "adaptive"})
+                 **split({"artifact_guard": "off", "guard_style": "adaptive"}))
     x = _signal([(60.0, 5.0, 3.0, 1.5)], seed=4)
     x += np.random.default_rng(1).normal(0.0, 2.0, len(x))
     X = np.zeros((len(x), len(CHANS)))
