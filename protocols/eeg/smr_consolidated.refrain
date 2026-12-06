@@ -401,8 +401,8 @@
 //   its margin (to 2.0 for muscle) also releases it (tested: raising a limit or
 //   a margin at run time brings the tone back). The default is not changed: an
 //   adaptive muscle guard re-centres within seconds and forgives sustained
-//   tension. `artifact_guard = "off"` pins the muscle limit where it cannot
-//   trip, in either style (tested).
+//   tension. Switching `artifact_guard` off pins the muscle limit where it
+//   cannot trip, in either style (tested).
 //
 // DROWSINESS GUARD (`drowsy_guard`, default OFF; `drowsy_window` 30 s,
 //   `drowsy_margin` 1.4, `drowsy_guard_uv`; Advanced). What it is for, in
@@ -570,6 +570,13 @@
 //     (and more) site-dependent; this file does not.
 //
 // CHANGES
+//   1.7.0 - `artifact_guard`, `eye_guard` and `drowsy_guard` are run-time
+//     switches (`boolean` controls, refrain 0.31), not `mode`s. Same names
+//     and defaults (on, on, off); each is live (`set_control`, 1.0 on / 0.0
+//     off) and a host sets it before compiling through `settings`, not
+//     `bindings`. The compiled program no longer depends on them, so the
+//     modes left (`threshold_style`, `guard_style`, `emg_guard_style`) make
+//     8 programs, not 64. In each position the guard computes what it did.
 //   1.5.0 (2026-12-04) - the 8-12 Hz guard flagged SMR bursts and ~15% of
 //     all training time (see THE 8-10 HZ GUARD):
 //     - `low_hi_hz` 12 Hz -> 10 Hz, a 2 Hz gap below SMR's 12 Hz edge;
@@ -611,7 +618,7 @@
 //     `guard_style`, `emg_guard_style`). The muscle guard moved from
 //     `bandpower` to a debounced, smoothed 65-100 Hz envelope. Eye-movement
 //     guard added (`eye_guard`, default on; its limit is 2x the warm-up level;
-//     `eye_guard = "off"` is tested sample for sample against the file
+//     `eye_guard` switched off is tested sample for sample against the file
 //     without the guard). Drowsiness guard added, off by default
 //     (`drowsy_guard`; see DROWSINESS GUARD). The corpus figures above are
 //     1.1.0's.
@@ -623,7 +630,7 @@
 protocol "smr_consolidated" {
 
   meta {
-    version           = "1.6.0"
+    version           = "1.7.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own. See ONE DISCRETE REWARD.
     chime_min_interval_s = 10
@@ -731,8 +738,8 @@ protocol "smr_consolidated" {
   // Muscle guard. A 65-100 Hz declared-latency envelope (50 ms; the band's
   // floor is 29 ms) in place of the old `bandpower(..., window: 100 ms)`, so
   // that it can take the debounce and a microvolt limit like the other
-  // guards (see GUARD LIMITS in the header). `artifact_guard = "off"` pins
-  // the limit where it cannot trip, in either style.
+  // guards (see GUARD LIMITS in the header). With `artifact_guard` off the
+  // limit is pinned where it cannot trip, in either style.
   derive "emg_envelope" {
     from = "raw"
     pipeline = [
@@ -758,9 +765,9 @@ protocol "smr_consolidated" {
   threshold "emg_guard_t" {
     signal = "emg_guard_level"
     type   = emg_guard_style == "baseline"
-               ? absolute(value: artifact_guard == "on" ? emg_guard_uv : 1000000000 uV)
+               ? absolute(value: artifact_guard ? emg_guard_uv : 1000000000 uV)
                : percentile(
-                   target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+                   target_pct: artifact_guard ? artifact_strictness : 100,
                    window: 2 min
                  )
   }
@@ -832,7 +839,7 @@ protocol "smr_consolidated" {
   }
   threshold "drowsy_guard_t" {
     signal = "drowsy_guard_level"
-    type   = absolute(value: drowsy_guard == "on" ? drowsy_guard_uv : 1000000000 uV)
+    type   = absolute(value: drowsy_guard ? drowsy_guard_uv : 1000000000 uV)
   }
   inhibit "drowsy" {
     metric    = hold_for(condition: above("drowsy_guard_level", "drowsy_guard_t"), duration: guard_debounce)
@@ -894,8 +901,8 @@ protocol "smr_consolidated" {
 
   // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
   // and `flag()` leaves the tone alone (the header says why not `mute` or
-  // `freeze`). On/off folded inside the `value` argument the way
-  // `artifact_guard` folds its own.
+  // `freeze`). The `eye_guard` switch chooses the `value` argument the way
+  // `artifact_guard` chooses its own.
   // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
   // inhibit's metric must be a primitive call, so a guard that reads an
   // existing derive directly needs some primitive to carry it.
@@ -908,7 +915,7 @@ protocol "smr_consolidated" {
   // tests/test_corpus_roundtrip.py's KNOWN_GAPS).
   inhibit "eye" {
     metric    = linear("eye_guard_level", midpoint: 0 uV, slope: 1)
-    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+    threshold = absolute(value: eye_guard ? eye_guard_uv : 1000000000 uV)
     action    = flag()
     kind      = "artifact"
   }
@@ -1085,10 +1092,10 @@ protocol "smr_consolidated" {
     }
 
     // --- Advanced: artifact guard ---
-    artifact_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Artifact guard (EMG)"
+    artifact_guard = boolean {
+      default      = true
+      label        = "Artifact guard (EMG)"
+      live_tunable = true
     }
     artifact_strictness = percent {
       default      = 95
@@ -1187,10 +1194,10 @@ protocol "smr_consolidated" {
 
     // --- Advanced: drowsiness guard (see DROWSINESS GUARD in the header) ---
     // Off by default: measured on one drowsy block only (see the header).
-    drowsy_guard = mode {
-      choices = ["off", "on"]
-      default = "off"
-      label   = "Drowsiness guard"
+    drowsy_guard = boolean {
+      default      = false
+      label        = "Drowsiness guard"
+      live_tunable = true
     }
     // The averaging window of the slow theta trend. Resolve-time only.
     drowsy_window = duration {
@@ -1233,10 +1240,10 @@ protocol "smr_consolidated" {
     }
 
     // --- Advanced: eye-movement guard (see the header) ---
-    eye_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Eye-movement guard"
+    eye_guard = boolean {
+      default      = true
+      label        = "Eye-movement guard"
+      live_tunable = true
     }
     // How far the slow-wave level must rise over the warm-up median to count
     // as eye movement. Live.

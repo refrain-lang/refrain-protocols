@@ -10,12 +10,12 @@ alongside this file but does not ship in the library; where this guide says
 
 | Field | Value |
 | --- | --- |
-| Protocol version | 1.6.0 |
+| Protocol version | 1.7.0 |
 | Library status | **Draft - untested as a complete system** |
 | Evidence tag | Exploratory |
 | Default site | Fz, referenced to the amplifier reference |
 | Default session | 22.5 minutes: 2 min muted warm-up, one 20 min block, 30 s muted cooldown |
-| Engine | Tested on Refrain 0.29.0, on both the Python evaluator and the Rust core |
+| Engine | Needs Refrain 0.31 (the guard and chime switches); earlier versions tested on Refrain 0.29.0, on both the Python evaluator and the Rust core |
 
 The file parses, resolves and runs on both evaluators, and its volume, guards,
 smoothing and thresholds are pinned by tests on synthetic signals. Its behaviour
@@ -203,9 +203,9 @@ What it does not do:
   1.4-1.6 times are caught only part of the time.
 - **A drowsy warm-up sets the limit too high,** and the guard is then blind.
 
-**Turning it off.** Set "Drowsiness guard" (`drowsy_guard`, under Advanced) to
-off before the session starts. Every output is then identical to the protocol
-without the guard. To make it less sensitive during a session, raise
+**Turning it off.** Switch "Drowsiness guard" (`drowsy_guard`, under Advanced)
+off, before the session or during it (it is live since 1.7.0). With it off,
+every output is identical to the protocol without the guard. To make it less sensitive during a session, raise
 "Drowsiness limit" (`drowsy_margin`). That setting is live.
 
 While it is cutting the volume, the recorder's inhibit indicator reads
@@ -234,7 +234,7 @@ target; this can. In the Coherence Recorder's warm voice it muffles the
 sound, so too much 8-12 Hz veils it while the volume still follows both
 bands. A host without such a voice ignores it.
 
-`audio_chime`, on by default since 1.3.0 (`chime = "off"` silences it): one
+`audio_chime`, on by default since 1.3.0 (switching `chime` off silences it, live): one
 chime each time both bands have stayed on target (the scoring condition below)
 for 0.5 s, not again until that condition has been false for 1 s, and at least
 20 s after the last one (`chime_min_interval_s` in `meta`, enforced by the
@@ -268,20 +268,26 @@ under Advanced.
 | `alpha_threshold_uv` | 5.0 uV | 1-60 | yes | Same, for 8-12 Hz |
 | `hbeta_guard_margin` | 3 | 1-20 | yes | 20-30 Hz limit, as a multiple of the warm-up median |
 | `hbeta_guard_uv` | 2.5 uV | 0.5-50 | yes | That warm-up median, seeded |
-| `artifact_guard` | off | off / on | no | Muscle guard |
+| `artifact_guard` | off | switch | yes | Muscle guard |
 | `emg_guard_margin` | 4 | 1-20 | yes | 65-100 Hz limit, as a multiple of the warm-up median |
 | `emg_guard_uv` | 3.0 uV | 0.1-100 | yes | That warm-up median, seeded |
-| `drowsy_guard` | on | off / on | no | Drowsiness guard |
+| `drowsy_guard` | on | switch | yes | Drowsiness guard |
 | `drowsy_margin` | 1.5 | 1.1-2.0 | yes | 5-8 Hz limit, as a multiple of the warm-up level |
 | `drowsy_window` | 30 s | 5-60 s | no | Averaging window of the 5-8 Hz level |
 | `drowsy_guard_uv` | 5.0 uV | 0.5-60 | yes | That warm-up level, seeded |
 | `theta_lo_hz` `theta_hi_hz` | 5, 8 Hz | 1-45 | no | Drowsiness band edges |
 | `guard_debounce` | 100 ms | 4-300 | no | How long a guard's level must stay over its limit before it mutes |
-| `chime` | on | off / on | no | Chime when both bands stay on target for 0.5 s (at most one per 20 s) |
+| `chime` | on | switch | yes | Chime when both bands stay on target for 0.5 s (at most one per 20 s) |
 | `volume_smoothing` | 100 ms | 20-800 ms | yes | One average on each trained band. Latency first: raise it only if the volume sounds jittery |
 
 Band edges bake into the filters when the protocol resolves; changing them needs
 a restart.
+
+`artifact_guard`, `drowsy_guard` and `chime` are switches (`boolean` controls,
+since 1.7.0; they were modes). A host sets one before compiling through
+`settings` (true / false), or during the session with `set_control` (1.0 on,
+0.0 off). They do not change the compiled program: the one mode left,
+`threshold_style`, gives 2 programs (16 before 1.7.0).
 
 ## Measured behaviour
 
@@ -442,6 +448,10 @@ been shown to have any effect.
 
 ## Revision history
 
+- 1.7.0 - the muscle guard, the drowsiness guard and the chime become run-time
+  switches (`boolean`, Refrain 0.31) instead of modes: same names and
+  defaults, live, set before compiling through `settings`, not `bindings`.
+  2 compiled programs instead of 16.
 - 1.6.0 (2026-12-04) - design rates 80% / 60% (were 72% / 75%), autopilot
   target 40-60% (was 45-65%), `balance_margin = 10%`; needs Refrain 0.30.
   From a live session in which the 8-12 Hz band went barely trained, and a

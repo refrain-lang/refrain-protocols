@@ -10,7 +10,7 @@
 protocol "alpha_theta_narrowband" {
 
   meta {
-    version         = "1.5.0"
+    version         = "1.6.0"
     evidence        = "exploratory"
     description     = "Narrow-band 6-8 Hz theta/9-11 Hz alpha feedback with a live ratio target, continuous hold feedback, and slow/fast guards"
     title           = "Alpha/theta crossover — narrow-band continuous feedback"
@@ -125,7 +125,7 @@ protocol "alpha_theta_narrowband" {
   inhibit "slow" {
     metric    = bandpower(input: "raw", band: (3 Hz, 5 Hz), window: 2 s)
     threshold = percentile(
-      target_pct: slow_guard == "on" ? slow_inhibit_rate : 100,
+      target_pct: slow_guard ? slow_inhibit_rate : 100,
       window: 2 min
     )
     action    = mute(release: 1 s)
@@ -134,7 +134,7 @@ protocol "alpha_theta_narrowband" {
   inhibit "fast" {
     metric    = bandpower(input: "raw", band: (15 Hz, 56 Hz), window: 250 ms)
     threshold = percentile(
-      target_pct: fast_guard == "on" ? fast_inhibit_rate : 100,
+      target_pct: fast_guard ? fast_inhibit_rate : 100,
       window: 10 s
     )
     action    = mute(release: 1 ms)
@@ -234,10 +234,10 @@ protocol "alpha_theta_narrowband" {
       label        = "Alpha band high edge"
       live_tunable = false
     }
-    slow_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Slow-wave guard"
+    slow_guard = boolean {
+      default      = true
+      label        = "Slow-wave guard"
+      live_tunable = true
     }
     slow_inhibit_rate = percent {
       default      = 95
@@ -245,10 +245,10 @@ protocol "alpha_theta_narrowband" {
       label        = "Slow-wave inhibit threshold"
       live_tunable = true
     }
-    fast_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Fast-activity guard"
+    fast_guard = boolean {
+      default      = true
+      label        = "Fast-activity guard"
+      live_tunable = true
     }
     fast_inhibit_rate = percent {
       default      = 99

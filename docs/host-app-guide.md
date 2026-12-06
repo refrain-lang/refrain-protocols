@@ -28,6 +28,7 @@ Never crash the picker on a malformed user file.
 - On select, `resolve()` against the attached amp → surfaces `requires` (channels, coupling) mismatches **before** Start.
 - Show the **session structure** (blocks × durations) with the **override controls** — block length, block count, which-blocks — these are host-side parameters you send to the engine (the protocol carries defaults).
 - Show the **live-tunable controls** (thresholds, weights) adjustable mid-session.
+- **Modes and switches.** A `mode` control (`threshold_style`, `guard_style`, …) is a compile-time choice passed in `bindings`; each combination is a separate compiled program. An on/off guard (`artifact_guard`, `eye_guard`, `drowsy_guard`, `chime`, …) is a `boolean` switch (refrain ≥ 0.31): set it before compiling through `settings` (`True`/`False`) or during the session with `set_control(name, 1.0 / 0.0)`. It does not change the compiled program, and passing it in `bindings` is refused. No protocol here has more than 8 mode combinations.
 
 ## 5. Trust & provenance
 Surface `evidence` + `citation` so the choice is informed — and present them as **where the technique comes from**, not as evidence that it will work for this person. An `established` tier means the approach has a track record in the literature; it is not an outcome claim, and the UI should not read like one.

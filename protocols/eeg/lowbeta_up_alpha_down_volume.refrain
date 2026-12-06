@@ -1,3 +1,10 @@
+// 1.7.0 makes the muscle guard, the drowsiness guard and the chime run-time
+// switches (`artifact_guard`, `drowsy_guard`, `chime`: `boolean` controls,
+// refrain 0.31) instead of `mode`s. Same names and defaults (off, on, on);
+// each is live (`set_control`, 1.0 on / 0.0 off), and a host sets it before
+// compiling through `settings`, not `bindings`. The only mode left is
+// `threshold_style`, so a host compiles 2 programs, not 16.
+//
 // 1.6.0 moves the two design rates to 13-15 Hz above its line 80% of the
 // time and 8-12 Hz below its own 60% (were 72% / 75%), re-centres the
 // autopilot target on them (40-60%, was 45-65%) and turns on rebalancing
@@ -247,7 +254,7 @@
 //   `smr_consolidated`. Muscle and electrode artifacts also raise 5-8 Hz; in
 //   the recordings measured the 20-30 Hz mute was already cutting those.
 //   COST. While it is on the volume is silent and the recorder's inhibit
-//   indicator reads "drowsy". `drowsy_guard = "off"` removes it; every output
+//   indicator reads "drowsy". Switching `drowsy_guard` off removes it; every output
 //   is then identical, sample for sample, to the file without the guard
 //   (checked on both engines, both threshold styles, chime on and off).
 //   `drowsy_margin` is live.
@@ -256,7 +263,7 @@
 // averaged bands are on the rewarded side of their thresholds and no
 // guard's level is over its limit, with the sibling's timing (304 ms to
 // start, dips up to 300 ms forgiven). It held 39-52% of the block (at 1.2.0's
-// smoothing). The chime -- on by default since 1.3.0, `chime = "off"` to
+// smoothing). The chime -- on by default since 1.3.0, switch `chime` off to
 // silence it -- sounds once the same condition has held for 0.5 s, and not
 // again until it has been false for 1 s and at least 20 s have passed.
 // Until 1.2.0 it chimed as soon as the condition came true (304 ms): 9.5-10.7
@@ -272,9 +279,12 @@
 // hold rewarded the rare long stretch, three seconds after the burst that
 // earned it. It is also on by default now, as the protocol's one discrete
 // reward; a host's own held-reward sounds should not add a second.
-// The scoring event keeps 304 ms: it is statistics, not a sound. A mode
-// cannot switch an event output, so the chime is its own `dwell_rearm` with one extra term whose
-// limit the mode pins out of reach ("off") or at zero ("on").
+// The scoring event keeps 304 ms: it is statistics, not a sound. A control
+// cannot switch an event output, so the chime is its own `dwell_rearm` with one
+// extra term whose limit the `chime` switch pins out of reach (off) or at zero
+// (on). Since 1.7.0 the guards and the chime are run-time switches (`boolean`,
+// refrain 0.31), not `mode`s: one compiled program instead of eight, and each
+// can be flipped mid-session (`set_control`, 1.0 on / 0.0 off).
 //
 // AUTOPILOT (1.4.0). A Refrain autopilot policy (auto-apply since 1.5.0): a host's
 // autopilot proposes, the practitioner applies; nothing here moves on its own
@@ -402,7 +412,7 @@
 protocol "lowbeta_up_alpha_down_volume" {
 
   meta {
-    version           = "1.6.0"
+    version           = "1.7.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own (dwell_rearm re-arms only after the
     // condition has been FALSE for a while). See SCORING AND THE CHIME.
@@ -526,7 +536,7 @@ protocol "lowbeta_up_alpha_down_volume" {
   }
 
   // Muscle guard, OFF by default: the 65-100 Hz smoothed-envelope mute of
-  // `smr_consolidated`. `artifact_guard = "off"` pins the limit where it
+  // `smr_consolidated`. With `artifact_guard` off the limit is pinned where it
   // cannot trip.
   derive "emg_envelope" {
     from = "raw"
@@ -543,7 +553,7 @@ protocol "lowbeta_up_alpha_down_volume" {
   }
   threshold "emg_guard_t" {
     signal = "emg_guard_level"
-    type   = absolute(value: artifact_guard == "on" ? emg_guard_uv : 1000000000 uV)
+    type   = absolute(value: artifact_guard ? emg_guard_uv : 1000000000 uV)
   }
   inhibit "emg" {
     metric    = hold_for(condition: above("emg_guard_level", "emg_guard_t"), duration: guard_debounce)
@@ -573,7 +583,7 @@ protocol "lowbeta_up_alpha_down_volume" {
   }
   threshold "drowsy_guard_t" {
     signal = "drowsy_guard_level"
-    type   = absolute(value: drowsy_guard == "on" ? drowsy_guard_uv : 1000000000 uV)
+    type   = absolute(value: drowsy_guard ? drowsy_guard_uv : 1000000000 uV)
   }
   inhibit "drowsy" {
     metric    = hold_for(condition: above("drowsy_guard_level", "drowsy_guard_t"), duration: guard_debounce)
@@ -581,14 +591,14 @@ protocol "lowbeta_up_alpha_down_volume" {
     action    = mute(release: 200 ms)
   }
 
-  // Optional chime (`chime`, off by default). An event output cannot be
-  // switched by a mode directly, so the chime has its own dwell with one
-  // extra term that a mode can make impossible: "off" pins this limit where
+  // The chime (`chime`, on by default since 1.3.0). An event output cannot be
+  // switched by a control directly, so the chime has its own dwell with one
+  // extra term that the switch can make impossible: off pins this limit where
   // `up_smooth` cannot reach it, the way `artifact_guard` pins the muscle
-  // limit; "on" puts it at zero, where the term is always true.
+  // limit; on puts it at zero, where the term is always true.
   threshold "chime_gate_t" {
     signal = "up_smooth"
-    type   = absolute(value: chime == "on" ? 0 uV : 1000000000 uV)
+    type   = absolute(value: chime ? 0 uV : 1000000000 uV)
   }
 
   reward {
@@ -757,10 +767,10 @@ protocol "lowbeta_up_alpha_down_volume" {
     }
 
     // --- Muscle guard (off by default) ---
-    artifact_guard = mode {
-      choices = ["off", "on"]
-      default = "off"
-      label   = "Muscle guard (65-100 Hz)"
+    artifact_guard = boolean {
+      default      = false
+      label        = "Muscle guard (65-100 Hz)"
+      live_tunable = true
     }
     emg_guard_margin = number {
       default      = 4
@@ -781,10 +791,10 @@ protocol "lowbeta_up_alpha_down_volume" {
     }
 
     // --- Drowsiness guard (on by default; see DROWSINESS GUARD in the header) ---
-    drowsy_guard = mode {
-      choices = ["off", "on"]
-      default = "on"
-      label   = "Drowsiness guard"
+    drowsy_guard = boolean {
+      default      = true
+      label        = "Drowsiness guard"
+      live_tunable = true
     }
     theta_lo_hz = frequency {
       default      = 5 Hz
@@ -836,10 +846,10 @@ protocol "lowbeta_up_alpha_down_volume" {
       live_tunable = true
     }
 
-    chime = mode {
-      choices = ["off", "on"]
-      default = "on"
-      label   = "Chime when both bands stay on target"
+    chime = boolean {
+      default      = true
+      label        = "Chime when both bands stay on target"
+      live_tunable = true
     }
 
     // How long a guard's level must stay over its limit before the mute

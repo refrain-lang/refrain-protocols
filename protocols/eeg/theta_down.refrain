@@ -12,6 +12,13 @@
 //   load. (The session's `repeat { }` blocks and control-bound phase duration
 //   already needed 0.28.)
 //
+// NEEDS REFRAIN 0.31 OR LATER (1.2.0): `artifact_guard` and `eye_guard` are
+//   run-time switches (`boolean` controls), no longer `mode`s. Same names and
+//   defaults (both on); each is live (`set_control`, 1.0 on / 0.0 off), and a
+//   host sets it before compiling through `settings`, not `bindings`. The
+//   modes left (`threshold_style`, `guard_style`, `emg_guard_style`) make 8
+//   compiled programs, not 32. In each position a guard computes what it did.
+//
 // REAL-RECORDING FIGURES ARE NOT REPRODUCIBLE FROM THIS REPOSITORY: recordings
 //   are never committed, and no test pins them (the tests pin only synthetic
 //   behaviour). Recordings are numbered as in the seven-recording table
@@ -233,8 +240,8 @@
 //   its margin (to 2.0 for muscle) also releases it (tested: raising a limit or
 //   a margin at run time brings the tone back). The default is not changed: an
 //   adaptive muscle guard re-centres within seconds and forgives sustained
-//   tension. `artifact_guard = "off"` pins the muscle limit where it cannot
-//   trip, in either style (tested).
+//   tension. Switching `artifact_guard` off pins the muscle limit where it
+//   cannot trip, in either style (tested).
 //
 // GUARD DEBOUNCE (the muscle and high-beta mutes; control `guard_debounce`,
 //   default 100 ms, range 4-300 ms, resolve-time only). A percentile
@@ -483,7 +490,7 @@
 //       would keep the tone frozen at one level for nearly the whole session:
 //       it would sound like a working session and carry no feedback. That
 //       follows from the on-time measured below and the hold's rule; it has
-//       not been run. `eye_guard = "off"` removes the hold, but then eye
+//       not been run. Switching `eye_guard` off removes the hold, but then eye
 //       activity fills the theta reading and drives the tone (the figures
 //       below), so it is not a remedy. Use Cz. Measured live:
 //       `theta_down` was run live with the electrode at a frontal midline
@@ -565,7 +572,7 @@
 //   A 20 uV rise after a 3.4-4 uV warm-up is still held 14-20% of the time.
 //   What it cannot tell apart: a blink from genuine large slow (delta)
 //   activity above the limit - both hold the tone and freeze credit.
-//   `eye_guard = "off"` pins
+//   Switching `eye_guard` off pins
 //   the limit at 1,000,000,000 uV, which the metric cannot reach.
 //
 // MEASURED ON 7 RECORDINGS ON 2026-11-30 (BrainBit Flex, Cz; 6-36 min each), at
@@ -627,7 +634,7 @@
 protocol "theta_down" {
 
   meta {
-    version           = "1.1.0"
+    version           = "1.2.0"
     evidence          = "exploratory"
     description       = "Theta (4-7 Hz) down-training on one declared-latency envelope, with a continuous tone that grows as theta falls - practitioner-selected site and thresholds"
     title             = "Theta training - continuous feedback"
@@ -703,8 +710,8 @@ protocol "theta_down" {
   // Muscle guard. A 65-100 Hz declared-latency envelope (50 ms; the band's
   // floor is 29 ms) in place of the old `bandpower(..., window: 100 ms)`, so
   // that it can take the debounce and a microvolt limit like the other
-  // guards (see GUARD LIMITS in the header). `artifact_guard = "off"` pins
-  // the limit where it cannot trip, in either style.
+  // guards (see GUARD LIMITS in the header). With `artifact_guard` off the
+  // limit is pinned where it cannot trip, in either style.
   derive "emg_envelope" {
     from = "raw"
     pipeline = [
@@ -730,9 +737,9 @@ protocol "theta_down" {
   threshold "emg_guard_t" {
     signal = "emg_guard_level"
     type   = emg_guard_style == "baseline"
-               ? absolute(value: artifact_guard == "on" ? emg_guard_uv : 1000000000 uV)
+               ? absolute(value: artifact_guard ? emg_guard_uv : 1000000000 uV)
                : percentile(
-                   target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+                   target_pct: artifact_guard ? artifact_strictness : 100,
                    window: 2 min
                  )
   }
@@ -786,14 +793,15 @@ protocol "theta_down" {
   // margin) and an absolute floor, `eye_guard_floor_uv`. The engine has no
   // `max`, so the guard asks for both instead - "level / margin over the
   // median" AND "level over the floor" - which is the same thing. Each limit
-  // is a declared threshold so the conditions can name it. On/off is folded
-  // into the relative one's `value` the way `artifact_guard` folds its own.
+  // is a declared threshold so the conditions can name it. The `eye_guard`
+  // switch chooses the relative one's `value` the way `artifact_guard`
+  // chooses its own.
   // The floor is there because the guard HOLDS the tone: after a warm-up with
   // almost no slow activity the relative limit alone sat so low that a real
   // theta rise kept the guard up and the tone frozen (see the header).
   threshold "eye_guard_t" {
     signal = "eye_guard_level"
-    type   = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+    type   = absolute(value: eye_guard ? eye_guard_uv : 1000000000 uV)
   }
   threshold "eye_floor_t" {
     signal = "eye_level"
@@ -905,10 +913,10 @@ protocol "theta_down" {
       label        = "High-beta inhibit rate (adaptive guard style only)"
       live_tunable = true
     }
-    artifact_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Artifact guard (EMG)"
+    artifact_guard = boolean {
+      default      = true
+      label        = "Artifact guard (EMG)"
+      live_tunable = true
     }
     artifact_strictness = percent {
       default      = 95
@@ -982,10 +990,10 @@ protocol "theta_down" {
     }
 
     // --- Advanced: eye-movement guard (see the header) ---
-    eye_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Eye-movement guard"
+    eye_guard = boolean {
+      default      = true
+      label        = "Eye-movement guard"
+      live_tunable = true
     }
     // How far the slow-wave level must rise over the warm-up median to count
     // as eye movement. Live.

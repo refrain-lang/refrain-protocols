@@ -6,7 +6,7 @@ Companion guide for [`alpha_theta_narrowband.refrain`](alpha_theta_narrowband.re
 
 | Field | Value |
 | --- | --- |
-| Protocol version | 1.4.0 |
+| Protocol version | 1.6.0 |
 | Library status | **Draft — untested as a complete system** |
 | Evidence tag | Exploratory |
 | Default site | Pz, referenced to the amplifier reference |
@@ -102,6 +102,13 @@ These are local feedback and signal-quality adaptations. Brain-Trainer
 describes separate warning sounds for these bands; this protocol's
 host-neutral contract uses inhibits, so Recorder withholds positive feedback
 and identifies the active guard instead.
+
+Each guard has an on/off switch (`slow_guard`, `fast_guard`; on by default).
+They are `boolean` controls since 1.6.0 (they were modes; Refrain 0.31): a host
+sets them before compiling through `settings` (true/false) or during the
+session with `set_control` (1.0 on, 0.0 off). Off pins the guard's percentile
+at 100, which the reading does not exceed. The protocol has no other mode, so
+it compiles to one program.
 
 The wide fast band is especially sensitive to jaw and neck muscle activity.
 An active fast guard does not establish anxiety, rumination, or a cerebral

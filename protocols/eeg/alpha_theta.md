@@ -6,7 +6,7 @@ Companion guide for [`alpha_theta.refrain`](alpha_theta.refrain).
 
 | Field | Value |
 | --- | --- |
-| Protocol version | 1.3.0 |
+| Protocol version | 1.5.0 |
 | Library status | **Draft — untested as a complete system** |
 | Evidence tag | Established |
 | Default site | Pz, referenced to the amplifier reference |
@@ -103,10 +103,10 @@ muted reward event into a gong.
 | Threshold style | Adaptive | Adaptive / baseline | No | Selects rolling-percentile or warm-up-seeded absolute theta threshold |
 | Theta reward rate | 15% | 15–70% | Yes | Sets the target percentile behavior of adaptive `theta_t` |
 | Crossover target | 0.60 | 0.50–1.00 | Yes | Sets the required theta/alpha ratio; 1.00 is strict crossover |
-| Delta/sleep guard | On | On / off | No | Enables the slow-activity inhibit |
+| Delta/sleep guard | On | On / off (switch) | Yes | Enables the slow-activity inhibit |
 | Delta inhibit threshold | 99% | 75–99% | Yes | Sets the delta guard percentile; lower values inhibit more often |
 | Training site | Pz | Host-supported posterior placements | No | Selects the active electrode |
-| Artifact guard | On | On / off | No | Enables the high-frequency EMG inhibit |
+| Artifact guard | On | On / off (switch) | Yes | Enables the high-frequency EMG inhibit |
 | Artifact strictness | 95% | 50–99% | Yes | Sets the EMG percentile; lower values inhibit more often |
 | Theta threshold | 8.0 µV | 2.0–30.0 µV | Yes | Absolute theta threshold when baseline style is selected |
 
@@ -226,6 +226,11 @@ establishes software behavior; it does not establish a therapeutic effect.
 
 ## Revision history
 
+- **1.5.0:** The delta/sleep guard (`delta_guard`) and the artifact guard
+  (`artifact_guard`) are run-time switches (`boolean` controls, Refrain 0.31)
+  instead of modes: same defaults (on), live, and set before compiling through
+  `settings` (true/false), not `bindings`. The one mode left,
+  `threshold_style`, gives 2 compiled programs instead of 8.
 - **1.3.0 — 2026-09-28:** Documents the autopilot policy: which controls it
   adjusts automatically versus suggests, the phase and timing guards, the
   delta/EMG guard messages, and the exploratory provenance tier that still

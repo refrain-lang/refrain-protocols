@@ -4,9 +4,14 @@ Companion guide for `smr_consolidated.refrain`.
 
 ## Status
 
-- Version 1.5.0, `status = "draft"`, evidence tier `exploratory`.
-- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
-  an older engine cannot load it.
+- Version 1.7.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.31 or later: `artifact_guard`, `eye_guard` and
+  `drowsy_guard` are run-time switches (`boolean` controls) since 1.7.0. A
+  host sets them before compiling through `settings` (true/false), or during
+  the session with `set_control` (1.0 on, 0.0 off); they are no longer
+  `mode`s and must not be passed in `bindings`. The modes left
+  (`threshold_style`, `guard_style`, `emg_guard_style`) make 8 compiled
+  programs, down from 64.
 - Untested in training: no one has trained on this version. What is
   established is how the protocol behaves on recordings and synthetic
   signals, not any effect of training.
@@ -111,9 +116,9 @@ else is Advanced. Settings that matter most:
 | `hbeta_inhibit_rate`, `theta_inhibit_rate`, `low_inhibit_rate`, `artifact_strictness` | 95, 95, 85, 95 | the rolling percentile in adaptive style only - they do nothing in the default held style |
 | `low_lo_hz`, `low_hi_hz` | 8 Hz, 10 Hz | the 8-10 Hz guard's band; fixed when compiled. Moving the top edge back toward 12 Hz lets SMR bursts leak in again |
 | `guard_debounce` | 100 ms | how long an excursion must last before a guard cuts the tone; fixed when compiled |
-| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); the margin is live |
-| `drowsy_guard`, `drowsy_margin`, `drowsy_window` | off, 1.4, 30 s | the drowsiness guard; off unless chosen |
-| `artifact_guard` | on | "off" disables the muscle guard entirely |
+| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard (a switch) and its limit (x its warm-up level); both live |
+| `drowsy_guard`, `drowsy_margin`, `drowsy_window` | off, 1.4, 30 s | the drowsiness guard (a switch, live); off unless chosen |
+| `artifact_guard` | on | a switch, live: off disables the muscle guard entirely |
 | `block_len`, `block_count` | 5 min, 4 | session length; fixed when compiled |
 
 Seeded values (`*_guard_uv` including `low_guard_uv`, `eye_guard_uv`, `drowsy_guard_uv`,
@@ -251,6 +256,12 @@ of training.
 
 ## Revision history
 
+- 1.7.0: `artifact_guard`, `eye_guard` and `drowsy_guard` become run-time
+  switches (`boolean`, Refrain 0.31) instead of modes: same names and
+  defaults, live, set before compiling through `settings`. 8 compiled
+  programs instead of 64. See `CHANGELOG.md`.
+- 1.6.0 (2026-12-04): autopilot applies itself when Autopilot is on. See
+  `CHANGELOG.md`.
 - 1.5.0 (2026-12-04): the 8-12 Hz guard becomes the 8-10 Hz guard: band top
   edge 12 -> 10 Hz, and in baseline guard style a limit held from the warm-up
   (`low_guard_uv` x `low_guard_margin`, 2.0) instead of a rolling percentile;

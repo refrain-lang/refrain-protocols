@@ -90,11 +90,16 @@
 //   reward 56% fixed; one trainee, Cz, 2.0 and 2.6 min, not paired: the
 //   shipped run used adaptive thresholds). THE 8-10 HZ GUARD in
 //   `smr_consolidated`'s header has the table and the reasons.
+//
+// 1.5.0: follows `smr_consolidated` 1.7.0 -- `artifact_guard`, `eye_guard`
+//   and `drowsy_guard` are run-time switches (`boolean`, refrain 0.31), not
+//   `mode`s: same names and defaults, live, set before compiling through
+//   `settings`. 8 compiled programs instead of 64.
 
 protocol "smr_consolidated_weighted" {
 
   meta {
-    version           = "1.4.0"
+    version           = "1.5.0"
     // The fewest seconds between two chimes, which the host enforces: Refrain
     // has no refractory period of its own. As `smr_consolidated` 1.3.0.
     chime_min_interval_s = 10
@@ -202,8 +207,8 @@ protocol "smr_consolidated_weighted" {
   // Muscle guard. A 65-100 Hz declared-latency envelope (50 ms; the band's
   // floor is 29 ms) in place of the old `bandpower(..., window: 100 ms)`, so
   // that it can take the debounce and a microvolt limit like the other
-  // guards (see GUARD LIMITS in the header). `artifact_guard = "off"` pins
-  // the limit where it cannot trip, in either style.
+  // guards (see GUARD LIMITS in the header). With `artifact_guard` off the
+  // limit is pinned where it cannot trip, in either style.
   derive "emg_envelope" {
     from = "raw"
     pipeline = [
@@ -229,9 +234,9 @@ protocol "smr_consolidated_weighted" {
   threshold "emg_guard_t" {
     signal = "emg_guard_level"
     type   = emg_guard_style == "baseline"
-               ? absolute(value: artifact_guard == "on" ? emg_guard_uv : 1000000000 uV)
+               ? absolute(value: artifact_guard ? emg_guard_uv : 1000000000 uV)
                : percentile(
-                   target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+                   target_pct: artifact_guard ? artifact_strictness : 100,
                    window: 2 min
                  )
   }
@@ -303,7 +308,7 @@ protocol "smr_consolidated_weighted" {
   }
   threshold "drowsy_guard_t" {
     signal = "drowsy_guard_level"
-    type   = absolute(value: drowsy_guard == "on" ? drowsy_guard_uv : 1000000000 uV)
+    type   = absolute(value: drowsy_guard ? drowsy_guard_uv : 1000000000 uV)
   }
   inhibit "drowsy" {
     metric    = hold_for(condition: above("drowsy_guard_level", "drowsy_guard_t"), duration: guard_debounce)
@@ -365,8 +370,8 @@ protocol "smr_consolidated_weighted" {
 
   // Unobservable, not failed: `kind = "artifact"` freezes the reward's streak
   // and `flag()` leaves the tone alone (the header says why not `mute` or
-  // `freeze`). On/off folded inside the `value` argument the way
-  // `artifact_guard` folds its own.
+  // `freeze`). The `eye_guard` switch chooses the `value` argument the way
+  // `artifact_guard` chooses its own.
   // WHY `linear(..., midpoint: 0 uV, slope: 1)` AND NOT `passthrough`. An
   // inhibit's metric must be a primitive call, so a guard that reads an
   // existing derive directly needs some primitive to carry it.
@@ -379,7 +384,7 @@ protocol "smr_consolidated_weighted" {
   // tests/test_corpus_roundtrip.py's KNOWN_GAPS).
   inhibit "eye" {
     metric    = linear("eye_guard_level", midpoint: 0 uV, slope: 1)
-    threshold = absolute(value: eye_guard == "on" ? eye_guard_uv : 1000000000 uV)
+    threshold = absolute(value: eye_guard ? eye_guard_uv : 1000000000 uV)
     action    = flag()
     kind      = "artifact"
   }
@@ -555,10 +560,10 @@ protocol "smr_consolidated_weighted" {
     }
 
     // --- Advanced: artifact guard ---
-    artifact_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Artifact guard (EMG)"
+    artifact_guard = boolean {
+      default      = true
+      label        = "Artifact guard (EMG)"
+      live_tunable = true
     }
     artifact_strictness = percent {
       default      = 95
@@ -657,10 +662,10 @@ protocol "smr_consolidated_weighted" {
 
     // --- Advanced: drowsiness guard (see DROWSINESS GUARD in the header) ---
     // Off by default: measured on one drowsy block only (see the header).
-    drowsy_guard = mode {
-      choices = ["off", "on"]
-      default = "off"
-      label   = "Drowsiness guard"
+    drowsy_guard = boolean {
+      default      = false
+      label        = "Drowsiness guard"
+      live_tunable = true
     }
     // The averaging window of the slow theta trend. Resolve-time only.
     drowsy_window = duration {
@@ -703,10 +708,10 @@ protocol "smr_consolidated_weighted" {
     }
 
     // --- Advanced: eye-movement guard (see the header) ---
-    eye_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Eye-movement guard"
+    eye_guard = boolean {
+      default      = true
+      label        = "Eye-movement guard"
+      live_tunable = true
     }
     // How far the slow-wave level must rise over the warm-up median to count
     // as eye movement. Live.

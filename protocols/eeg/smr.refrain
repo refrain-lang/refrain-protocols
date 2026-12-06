@@ -31,20 +31,22 @@
 //     disagree with the running filter is worse than no caption). Refrain's
 //     BandpassImpl also has no `update_control` hook, so a tunable edge
 //     would be silently ignored by the engine regardless.
-//   - The EMG artifact guard is a `mode` control (`artifact_guard`,
-//     on/off) — NOT a `boolean`: `boolean` is a nominal control kind with
-//     no dedicated resolver path and zero uses in this library, while
-//     `mode` is fully implemented and already rendered by the recorder's
-//     shipped ModeSelector. Refrain's `inhibit` resolver requires its
-//     `threshold` and `action` fields to each be a literal constructor
-//     call — unlike `threshold.type`, it does NOT fold a top-level mode
-//     ternary there. So on/off is expressed one level down, inside the
-//     `percentile(...)` call's `target_pct` ARGUMENT (every call argument
-//     resolves through the same stream-expression path that folds mode
-//     conditionals). "Off" pins `target_pct` to 100 — the window's own
-//     historical ceiling, which in practice never trips — rather than
-//     removing the inhibit outright, which the engine has no mechanism for
-//     within a single protocol file.
+//   - The EMG artifact guard is a run-time switch (`artifact_guard`, a
+//     `boolean` control, default true, `live_tunable`). Until refrain 0.31
+//     it was a `mode` (on/off), because `boolean` had no resolver path; a
+//     mode is a compile-time choice, so it doubled the number of programs a
+//     host had to compile (refused past 8). A switch is one program: a host
+//     sets it at compile time through `settings` or flips it mid-session
+//     with `set_control` (1.0 on, 0.0 off). Refrain's `inhibit` resolver
+//     requires `threshold` to be a literal constructor call, so on/off is
+//     expressed one level down, inside the `percentile(...)` call's
+//     `target_pct` ARGUMENT (`artifact_guard ? artifact_strictness : 100`,
+//     a run-time choice between two numbers). "Off" pins `target_pct` to
+//     100 — the window's own historical ceiling, which in practice never
+//     trips — rather than removing the inhibit outright, which the engine
+//     has no mechanism for within a single protocol file; the window keeps
+//     filling either way, so switching the guard back on mid-session finds
+//     a full window.
 //   - `smr_reward_pct` is named so the recorder's manifest flags it
 //     `display_as_reward_rate` (rendered as an inverted slider matching the
 //     session coach's advice, same as every other reward-rate control in
@@ -66,7 +68,7 @@
 protocol "smr" {
 
   meta {
-    version           = "1.0.0"
+    version           = "1.1.0"
     evidence          = "established"
     description       = "Configurable SMR (12-15 Hz) up-training template — practitioner-selected site, bands, and thresholds"
     title             = "SMR training — configurable"
@@ -170,16 +172,16 @@ protocol "smr" {
   }
 
   // EMG artifact guard — muscle (jaw/neck) shows up 50-100 Hz. `artifact_guard`
-  // toggles the guard on/off; refrain's inhibit resolver requires `threshold`
-  // to be a literal constructor call (no top-level mode fold there, unlike
-  // threshold.type above), so on/off is folded one level down, inside the
-  // `target_pct` ARGUMENT: "on" uses the tunable `artifact_strictness`
-  // percentile floor a burst must cross before muting; "off" pins it to 100
+  // switches the guard on/off at run time; refrain's inhibit resolver requires
+  // `threshold` to be a literal constructor call (no top-level mode fold there,
+  // unlike threshold.type above), so on/off is chosen one level down, inside the
+  // `target_pct` ARGUMENT: on uses the tunable `artifact_strictness`
+  // percentile floor a burst must cross before muting; off pins it to 100
   // (the window's own historical max), which in practice never trips.
   inhibit "emg" {
     metric    = bandpower(input: "raw", band: (50 Hz, 100 Hz), window: 100 ms)
     threshold = percentile(
-      target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+      target_pct: artifact_guard ? artifact_strictness : 100,
       window: 2 min
     )
     action    = mute(release: 200 ms)
@@ -277,10 +279,10 @@ protocol "smr" {
     }
 
     // --- Advanced: artifact guard ---
-    artifact_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Artifact guard (EMG)"
+    artifact_guard = boolean {
+      default      = true
+      label        = "Artifact guard (EMG)"
+      live_tunable = true
     }
     artifact_strictness = percent {
       default      = 95
