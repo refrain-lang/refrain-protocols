@@ -722,13 +722,15 @@ def test_scoring_through_a_blink_is_unchanged_by_the_hold(backend):
     assert_scoring_through_a_blink_is_unchanged(backend, PATH)
 
 
-def test_the_eye_guard_is_a_hold_and_needs_ir_0_9():
-    # `hold` is what moves the wire version: an engine that does not know it
+def test_the_eye_guard_is_a_hold_and_needs_ir_0_9_or_later():
+    # `hold` moved the wire version to 0.9: an engine that does not know it
     # refuses the file at load instead of running it with the action dropped.
+    # Since 1.2.0 the run-time guard switches (`eye_guard ? ... : ...`) move it
+    # again, to 0.10, which an engine without switches refuses the same way.
     ir = ir_to_json_obj(_ir(Q21))
     eye = ir["inhibits"]["eye"]
     assert (eye["action_kind"], eye["kind"]) == ("hold", "artifact")
-    assert ir["refrain_ir_version"] == "0.9"
+    assert ir["refrain_ir_version"] == "0.10"
 
 
 # --------------------------------------------------------------------------

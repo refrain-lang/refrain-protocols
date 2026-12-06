@@ -61,7 +61,9 @@ def test_melodic_declares_its_three_feedback_layers():
         ("sustained", "feedback_sustained", 30),
     ]
     assert [entry.attack_ms for entry in ir.feedback.entries] == [4000, 1000, 1500]
-    assert ir_to_json_obj(ir)["refrain_ir_version"] == "0.5"
+    # 0.5 for the feedback layers until 1.2.0; the run-time guard switches
+    # (`slow_guard ? ... : 100`) compile to IR-JSON 0.10 since then.
+    assert ir_to_json_obj(ir)["refrain_ir_version"] == "0.10"
 
 
 def test_melodic_autopilot_only_changes_the_graded_reward_target():
