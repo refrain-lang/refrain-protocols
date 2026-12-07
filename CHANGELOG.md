@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.0 — on/off guards are run-time switches
+
 ### Changed (hosts must act)
 - **The on/off guards are run-time switches, not modes.** Every `mode` whose
   choices were exactly `"on"` / `"off"` is now a `boolean` control (refrain
