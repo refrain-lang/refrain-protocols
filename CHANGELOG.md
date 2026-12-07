@@ -14,7 +14,9 @@
     False}`, not `bindings={"artifact_guard": "off"}` (a binding of a
     boolean is refused);
   - or flip it during the session with `set_control("artifact_guard", 0.0)`
-    (`1.0` on);
+    (`1.0` on). Set the starting position through `settings`: on a protocol
+    with an autopilot, a `set_control` before `start` is logged by the
+    advisor as a manual change (`changed_manually`), a setting is not;
   - compile once per combination of the modes that remain: no protocol has
     more than 8 any more (`tests/test_mode_combinations.py` pins it).
 
