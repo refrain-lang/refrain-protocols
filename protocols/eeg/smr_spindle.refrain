@@ -2,7 +2,7 @@
 //
 // A structural copy of smr.refrain (read its header for the shared design:
 // `site` placement, `threshold_style` mode, paired band-edge controls, the
-// `artifact_guard` mode, amp-portable reference). This file changes only what
+// `artifact_guard` switch, amp-portable reference). This file changes only what
 // the spindle design needs, and each change has a reason:
 //
 //   - EVERY envelope is a single `band_envelope(band:, latency:)` stage, not
@@ -231,8 +231,8 @@
 //     beat their own 80th percentile to trip the theta guard, and the
 //     absolute thresholds were the one configuration that could. Restoring
 //     them takes two inhibits per band, each pinned harmless in the other
-//     mode by folding the switch into an ARGUMENT the way `artifact_guard` is
-//     folded into the EMG guard's `target_pct`. Not done here: it doubles the
+//     mode by folding the switch into an ARGUMENT the way `artifact_guard`
+//     chooses the EMG guard's `target_pct`. Not done here: it doubles the
 //     guard count on a protocol that has never been trialled, and the default
 //     mode is adaptive.
 //   - THE DWELL FORGIVES A DIP OF UP TO 120 ms (`tolerance:`, refrain
@@ -371,7 +371,7 @@
 protocol "smr_spindle" {
 
   meta {
-    version           = "1.2.0"
+    version           = "1.3.0"
     evidence          = "exploratory"
     description       = "SMR spindle (12-16 Hz) up-training on declared-latency envelopes - practitioner-selected site, bands, and thresholds"
     title             = "SMR spindle training"
@@ -468,16 +468,16 @@ protocol "smr_spindle" {
   }
 
   // EMG artifact guard — muscle (jaw/neck) shows up 50-100 Hz. `artifact_guard`
-  // toggles the guard on/off; refrain's inhibit resolver requires `threshold`
-  // to be a literal constructor call (no top-level mode fold there, unlike
-  // threshold.type above), so on/off is folded one level down, inside the
-  // `target_pct` ARGUMENT: "on" uses the tunable `artifact_strictness`
-  // percentile floor a burst must cross before muting; "off" pins it to 100
+  // switches the guard on/off at run time; refrain's inhibit resolver requires
+  // `threshold` to be a literal constructor call (no top-level mode fold there,
+  // unlike threshold.type above), so on/off is chosen one level down, inside the
+  // `target_pct` ARGUMENT: on uses the tunable `artifact_strictness`
+  // percentile floor a burst must cross before muting; off pins it to 100
   // (the window's own historical max), which in practice never trips.
   inhibit "emg" {
     metric    = bandpower(input: "raw", band: (50 Hz, 100 Hz), window: 100 ms)
     threshold = percentile(
-      target_pct: artifact_guard == "on" ? artifact_strictness : 100,
+      target_pct: artifact_guard ? artifact_strictness : 100,
       window: 2 min
     )
     action    = mute(release: 200 ms)
@@ -702,10 +702,10 @@ protocol "smr_spindle" {
     }
 
     // --- Advanced: artifact guard ---
-    artifact_guard = mode {
-      choices = ["on", "off"]
-      default = "on"
-      label   = "Artifact guard (EMG)"
+    artifact_guard = boolean {
+      default      = true
+      label        = "Artifact guard (EMG)"
+      live_tunable = true
     }
     artifact_strictness = percent {
       default      = 95

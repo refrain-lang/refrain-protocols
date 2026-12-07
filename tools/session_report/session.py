@@ -134,11 +134,49 @@ def _amp_for(session: Session) -> AmpProfile:
     return load_amp_profile(Path(refrain.__file__).parent / "amp_profiles" / f"{name}.json")
 
 
+_SWITCH_VALUES = {"on": True, "true": True, "1": True, "off": False, "false": False, "0": False}
+
+
+def _switch_value(name: str, value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.strip().lower() in _SWITCH_VALUES:
+        return _SWITCH_VALUES[value.strip().lower()]
+    raise ValueError(f"session sets switch {name!r} to {value!r}, which is neither on nor off")
+
+
+def bindings_and_settings(session: Session, ast, amp) -> tuple[dict, dict]:
+    """Split the session's recorded `placements` and `modes` into resolver inputs.
+
+    Until refrain 0.31 the library's on/off guards (`artifact_guard`,
+    `eye_guard`, `drowsy_guard`, `chime`, ...) were modes, so a recorder session
+    lists them under `modes` as "on"/"off". They are `boolean` switches now,
+    which the resolver takes as `settings` (True/False) and refuses as
+    bindings. A recorded mode that names a `boolean` control of THIS protocol
+    becomes a setting; everything else stays a binding, so a session replayed
+    against a protocol from before the change resolves as it did.
+    """
+    placements = dict(session.meta.get("placements", {}))
+    modes = dict(session.meta.get("modes", {}))
+    bindings, settings = dict(placements), {}
+    if modes:
+        kinds = {name: c.type_kind for name, c in resolve(ast, amp, bindings=placements or None).controls.items()}
+        for name, value in modes.items():
+            if kinds.get(name) == "boolean":
+                settings[name] = _switch_value(name, value)
+            else:
+                bindings[name] = value
+    return bindings, settings
+
+
 def resolve_for_session(session: Session, protocol_path: Path):
     """Resolve the protocol as the recorder did; return (IR, amp, evaluator channel order)."""
     amp = _amp_for(session)
-    bindings = {**session.meta.get("placements", {}), **session.meta.get("modes", {})}
-    ir = resolve(refrain.parse_file(str(protocol_path)), amp, bindings=bindings)
+    ast = refrain.parse_file(str(protocol_path))
+    bindings, settings = bindings_and_settings(session, ast, amp)
+    ir = resolve(ast, amp, bindings=bindings, **({"settings": settings} if settings else {}))
     chans = tuple(sorted(amp.channel_names()))
     have = {c.upper() for c in session.channel_names}
     for name in sorted(montage_channels(ir_to_json_obj(ir), set(chans))):

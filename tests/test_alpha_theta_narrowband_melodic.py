@@ -61,7 +61,9 @@ def test_melodic_declares_its_three_feedback_layers():
         ("sustained", "feedback_sustained", 30),
     ]
     assert [entry.attack_ms for entry in ir.feedback.entries] == [4000, 1000, 1500]
-    assert ir_to_json_obj(ir)["refrain_ir_version"] == "0.5"
+    # 0.5 for the feedback layers until 1.2.0; the run-time guard switches
+    # (`slow_guard ? ... : 100`) compile to IR-JSON 0.10 since then.
+    assert ir_to_json_obj(ir)["refrain_ir_version"] == "0.10"
 
 
 def test_melodic_autopilot_only_changes_the_graded_reward_target():
@@ -82,7 +84,7 @@ def test_melodic_approach_has_an_audible_floor_before_crossover():
         "duration = 2 min;  output_muted = true",
         "duration = 2 s;  output_muted = true", 1,
     ).replace("window = 60 s; target_pct = 50", "window = 1 s; target_pct = 50")
-    ir = resolve(parse(source), amp=AMP, bindings={"slow_guard": "off", "fast_guard": "off"})
+    ir = resolve(parse(source), amp=AMP, settings={"slow_guard": False, "fast_guard": False})
     evaluator = Evaluator.live(
         ir, sample_rate_hz=250, channel_names=("Pz",),
         record_streams=True, backend="python",

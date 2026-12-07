@@ -10,7 +10,7 @@ on:
 # source checkout, the refrain_core wheel and the version check below all
 # follow it.
 env:
-  REFRAIN_VERSION: "0.30.0"
+  REFRAIN_VERSION: "0.31.0"
 
 jobs:
   # Sharded for wall-clock: four jobs, each running every fourth test of the

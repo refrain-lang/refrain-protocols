@@ -4,13 +4,15 @@ Companion guide for `smr_consolidated_weighted.refrain`.
 
 ## Status
 
-- Version 1.3.0, `status = "draft"`, evidence tier `exploratory`.
-- Needs Refrain 0.28 or later (the session's repeating blocks). A host on
-  an older engine cannot load it.
+- Version 1.5.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.31 or later: `artifact_guard`, `eye_guard` and
+  `drowsy_guard` are run-time switches (`boolean` controls) since 1.5.0, set
+  before compiling through `settings` or live with `set_control`, not modes
+  passed in `bindings`. 8 compiled programs, down from 64.
 - Untested in training: no one has trained on this protocol. What is
   established is signal behaviour on recordings and synthetic signals, not any
   effect of training.
-- This protocol is `smr_consolidated` (1.5.0) with one difference: the SMR
+- This protocol is `smr_consolidated` (1.7.0) with one difference: the SMR
   reading uses the engine's weighted envelope design at 200 ms instead of the
   tapered design at 320 ms. Everything else is identical to
   `smr_consolidated`, and a test (`tests/test_smr_consolidated_weighted.py`)
@@ -164,6 +166,10 @@ benefit.
 
 ## Revision history
 
+- 1.5.0: follows `smr_consolidated` 1.7.0 - the three guard switches are
+  `boolean` controls instead of modes (Refrain 0.31). See `CHANGELOG.md`.
+- 1.4.0 (2026-12-04): follows `smr_consolidated` 1.6.0 - autopilot applies
+  itself when Autopilot is on.
 - 1.3.0 (2026-12-04): follows `smr_consolidated` 1.5.0 - the 8-12 Hz guard
   becomes the 8-10 Hz guard, its limit held from the warm-up in baseline guard
   style; autopilot's ceiling for it 25% -> 15%.

@@ -15,6 +15,7 @@ pytest.importorskip("refrain")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from session_fixture import build_session  # noqa: E402
+from switches import switch_default  # noqa: E402
 from session_report.session import (  # noqa: E402
     default_protocol_path, load_session, recorder_pinned_ref, resolve_for_session,
 )
@@ -72,6 +73,23 @@ def test_resolve_returns_sorted_amp_channel_order(tmp_path):
     s = load_session(_session(tmp_path))
     ir, amp, chans = resolve_for_session(s, PROTOCOL)
     assert chans == tuple(sorted(amp.channel_names())) and "Pz" in chans
+
+
+def test_recorded_on_off_modes_become_switch_settings(tmp_path):
+    # The recorder lists the old on/off guards under `modes` ("off"/"on"); since
+    # refrain 0.31 they are `boolean` switches, which the resolver refuses as
+    # bindings. They must arrive as settings, with the recorded value.
+    s = load_session(_session(tmp_path))
+    ir, _, _ = resolve_for_session(s, PROTOCOL)
+    assert ir.controls["slow_guard"].type_kind == "boolean"
+    assert switch_default(ir.controls["slow_guard"]) is False
+    assert switch_default(ir.controls["fast_guard"]) is True
+
+
+def test_a_recorded_switch_that_is_neither_on_nor_off_is_refused(tmp_path):
+    s = load_session(_session(tmp_path, modes={"slow_guard": "sometimes"}))
+    with pytest.raises(ValueError, match="slow_guard"):
+        resolve_for_session(s, PROTOCOL)
 
 
 def test_events_lost_from_the_xdf_are_placed_from_the_history(tmp_path):

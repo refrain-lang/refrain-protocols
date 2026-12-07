@@ -25,6 +25,8 @@ refrain = pytest.importorskip("refrain")
 from refrain.amp_profile import load_amp_profile  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
 
+from switches import arg, assert_switch, leaves  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 PROF = Path(refrain.__file__).parent / "amp_profiles"
 BRAINBIT = load_amp_profile(PROF / "brainbit_flex.json")
@@ -107,7 +109,9 @@ def test_reward_and_inhibit_rate_defaults(src: str):
 def test_threshold_style_and_artifact_guard_default_on(src: str):
     ir = resolve(refrain.parse(src), amp=Q21)
     assert ir.controls["threshold_style"].default_mode == "adaptive"
-    assert ir.controls["artifact_guard"].default_mode == "on"
+    # A run-time switch since 1.1.0 (refrain 0.31), not a mode: on by default
+    # and live, so a practitioner can turn it off mid-session.
+    assert_switch(ir, "artifact_guard", True)
 
 
 def test_baseline_mode_folds_all_three_thresholds_to_absolute(src: str):
@@ -122,23 +126,29 @@ def test_adaptive_mode_folds_all_three_thresholds_to_percentile(src: str):
         assert ir.thresholds[name].threshold_call.callee == "percentile"
 
 
-def test_artifact_guard_off_pins_target_pct_to_the_window_ceiling(src: str):
+def test_artifact_guard_chooses_target_pct_between_strictness_and_the_window_ceiling(src: str):
     # See the .refrain header: refrain's inhibit resolver requires `threshold`
     # to be a literal constructor call (no top-level mode fold like
-    # threshold.type gets), so on/off is folded one level down inside the
-    # target_pct ARGUMENT. "off" pins it to 100 rather than removing the
-    # inhibit, which the engine has no mechanism for within one protocol file.
-    ir = resolve(refrain.parse(src), amp=Q21, bindings={"artifact_guard": "off"})
-    emg = ir.inhibits["emg"]
-    target_pct_arg = next(a for a in emg.threshold.args if a.name == "target_pct")
-    assert target_pct_arg.value.value == 100
+    # threshold.type gets), so on/off is chosen one level down inside the
+    # target_pct ARGUMENT: on uses the tunable `artifact_strictness`, off pins
+    # it to 100 rather than removing the inhibit, which the engine has no
+    # mechanism for within one protocol file. Until 1.1.0 this was a mode, and
+    # the "off" program had a literal 100 here; the switch keeps both
+    # branches in ONE program and chooses at run time, so the expression must
+    # name the switch and both values.
+    ir = resolve(refrain.parse(src), amp=Q21)
+    got = leaves(arg(ir.inhibits["emg"].threshold, "target_pct"))
+    assert {"control/artifact_guard", "control/artifact_strictness", 100} <= got, got
 
 
-def test_artifact_guard_on_uses_the_tunable_strictness_control(src: str):
-    ir = resolve(refrain.parse(src), amp=Q21, bindings={"artifact_guard": "on"})
-    emg = ir.inhibits["emg"]
-    target_pct_arg = next(a for a in emg.threshold.args if a.name == "target_pct")
-    assert target_pct_arg.value.target == "control/artifact_strictness"
+def test_artifact_guard_is_a_setting_not_a_binding(src: str):
+    # The same program whichever way it is set before compiling.
+    for value in (True, False):
+        ir = resolve(refrain.parse(src), amp=Q21, settings={"artifact_guard": value})
+        assert {"control/artifact_guard", "control/artifact_strictness", 100} <= leaves(
+            arg(ir.inhibits["emg"].threshold, "target_pct"))
+    with pytest.raises(Exception):
+        resolve(refrain.parse(src), amp=Q21, bindings={"artifact_guard": "off"})
 
 
 def test_site_binds_to_every_sensorimotor_group_member(src: str):

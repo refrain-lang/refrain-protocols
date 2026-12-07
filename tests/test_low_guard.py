@@ -28,6 +28,7 @@ refrain = pytest.importorskip("refrain")
 from refrain.resolver import resolve  # noqa: E402
 
 from test_theta_down import BRAINBIT, FS, WARMUP_S, _backends, _run, _signal  # noqa: E402
+from switches import split  # noqa: E402
 
 EEG = Path(__file__).resolve().parents[1] / "protocols" / "eeg"
 FILES = ["smr_consolidated", "smr_burst", "smr_spindle"]
@@ -54,7 +55,7 @@ def _input() -> np.ndarray:
 
 def _session(name: str, backend: str, bindings=None, settings=None) -> dict:
     ir = resolve(refrain.parse_file(str(EEG / f"{name}.refrain")), BRAINBIT,
-                 bindings={"artifact_guard": "off", **(bindings or {})}, settings=settings)
+                 **split({"artifact_guard": "off", **(bindings or {})}, settings))
     s = _run(ir, _input(), backend, fine=(BURSTS[0] - 0.5, END))
     assert s["_state"][WARMUP_S * FS] == "run"
     return s

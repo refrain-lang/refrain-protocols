@@ -55,8 +55,16 @@ classifiers = [
 # resolver refuses as an unknown setting. The key is advice-only and bumps no
 # IR-JSON version, so an older CORE loads the resolved protocol and simply
 # never rebalances (its advice is advisor v1).
+#
+# v0.31.0 is load-bearing for the resolver AND the core: fourteen protocols
+# declare their on/off guards as `boolean` controls (`artifact_guard`,
+# `eye_guard`, `drowsy_guard`, `chime`, `delta_guard`, `slow_guard`,
+# `fast_guard`) and choose a value with `switch ? a : b`. An older resolver
+# has no path for a `boolean` used as a condition and refuses the file; the
+# run-time choice compiles to IR-JSON 0.10, which a 0.30 core refuses at load.
+# So resolver and core both have to be 0.31.
 dependencies = [
-  "refrain >= 0.30.0",
+  "refrain >= 0.31.0",
 ]
 
 [project.optional-dependencies]

@@ -3,8 +3,8 @@
 A held limit on the SLOW theta trend: `theta_slow` = `theta_envelope` through
 a `drowsy_window` (30 s) exponential average, against the warm-up median of
 that average x `drowsy_margin` (1.4), debounced, muting the tone. OFF by
-default (`drowsy_guard = "off"`): it is tuned on one drowsy block from one
-person.
+default (`drowsy_guard`, a run-time switch since 1.7.0): it is tuned on one
+drowsy block from one person.
 
 The real-recording separation figures (the drowsy block's thirds against two
 ordinary recordings) are in the protocol header and cannot be pinned here -
@@ -28,6 +28,7 @@ from test_declared_latency import _num  # noqa: E402
 from test_theta_down import (  # noqa: E402
     BRAINBIT, FS, WARMUP_S, _backends, _run, _signal, _window, eye_floor,
 )
+from switches import assert_switch, split  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT / "protocols" / "eeg" / "smr_consolidated.refrain"
@@ -35,9 +36,10 @@ RISE_AT = WARMUP_S + 10.0
 ON = {"drowsy_guard": "on"}
 
 
-def _ir(src: str | None = None, **bindings):
+def _ir(src: str | None = None, **choices):
+    """Modes are bound; `drowsy_guard` and the other switches are settings."""
     ast = refrain.parse(src) if src is not None else refrain.parse_file(str(PATH))
-    return resolve(ast, BRAINBIT, bindings=bindings or None)
+    return resolve(ast, BRAINBIT, **split(choices))
 
 
 def _theta_step(factor: float, seconds: float = 90.0) -> np.ndarray:
@@ -62,17 +64,21 @@ def _without_guard(src: str) -> str:
 
 def test_off_by_default_with_its_settings():
     ir = _ir()
-    assert ir.controls["drowsy_guard"].default_mode == "off"
+    assert_switch(ir, "drowsy_guard", False)
     j = ir_to_json_obj(ir)
     assert _num(j["controls"]["drowsy_window"]["default"]) == 30.0
     assert ir.controls["drowsy_window"].live_tunable is False
     assert _num(j["controls"]["drowsy_margin"]["default"]) == 1.4
     assert ir.controls["drowsy_margin"].live_tunable is True
-    # The seed exists only with the guard on: off, the limit is folded out and
-    # the engine drops the unreferenced control's seed.
-    assert ir.controls["drowsy_guard_uv"].seed is None
-    seed = _ir(**ON).controls["drowsy_guard_uv"].seed
-    assert seed.from_entity == "derive/theta_slow" and seed.target_pct.value == 50
+    # Until 1.7.0 the guard was a mode and the seed existed only in the "on"
+    # program (off, the limit was folded out and the engine dropped the
+    # unreferenced control's seed). A switch keeps both positions in one
+    # program, so the base level is seeded either way - which is what lets a
+    # practitioner switch the guard on mid-session against a measured limit.
+    for ir_ in (ir, _ir(**ON)):
+        seed = ir_.controls["drowsy_guard_uv"].seed
+        assert seed is not None
+        assert seed.from_entity == "derive/theta_slow" and seed.target_pct.value == 50
     listed = {e["value"] for e in j["meta"]["advanced_controls"]["elements"]}
     assert {"drowsy_guard", "drowsy_window", "drowsy_margin", "drowsy_guard_uv"} <= listed
 

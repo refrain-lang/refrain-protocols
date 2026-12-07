@@ -48,7 +48,9 @@ Options:
     --set NAME=VALUE        override a control before start (repeatable;
                             durations in seconds; a mode by name, e.g.
                             emg_guard_style=adaptive, is bound when the
-                            protocol is resolved)
+                            protocol is resolved; an on/off switch, e.g.
+                            artifact_guard=off, is a compile-time setting
+                            since refrain 0.31)
 
 Not run in CI: needs the recordings.
 """
@@ -66,7 +68,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import refrain  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
 from session_report.replay import step_through  # noqa: E402
-from session_report.session import _amp_for, load_session  # noqa: E402
+from session_report.session import _amp_for, _switch_value, load_session  # noqa: E402
 
 CHUNK = 5            # samples: 20 ms at 250 Hz
 GUARDS = ("emg", "hbeta", "theta", "low", "eye", "drowsy")
@@ -155,8 +157,13 @@ def main(argv=None) -> int:
                 continue
             x = condition(raw, fs, a.mains)
             amp = _amp_for(session)
-            bindings = {**session.meta.get("placements", {}), **modes}
-            ir = resolve(refrain.parse_file(str(proto)), amp, bindings=bindings or None)
+            place = dict(session.meta.get("placements", {}))
+            ast = refrain.parse_file(str(proto))
+            # An on/off guard is a `boolean` switch (refrain >= 0.31): a setting, not a binding.
+            kinds = {n: c.type_kind for n, c in resolve(ast, amp, bindings=place or None).controls.items()}
+            switches = {k: _switch_value(k, v) for k, v in modes.items() if kinds.get(k) == "boolean"}
+            bindings = {**place, **{k: v for k, v in modes.items() if k not in switches}}
+            ir = resolve(ast, amp, bindings=bindings or None, **({"settings": switches} if switches else {}))
             chans = tuple(sorted(amp.channel_names()))
             site = (bindings.get("site") or "Cz").upper()
             site_index = [c.upper() for c in chans].index(site)

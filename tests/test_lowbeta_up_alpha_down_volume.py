@@ -42,6 +42,8 @@ from refrain.eval_ import Evaluator  # noqa: E402
 from refrain.ir_json import ir_to_json_obj  # noqa: E402
 from refrain.resolver import resolve  # noqa: E402
 
+from switches import assert_switch, split  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 PATH = ROOT / "protocols" / "eeg" / "lowbeta_up_alpha_down_volume.refrain"
 _PROFILES = Path(refrain.__file__).parent / "amp_profiles"
@@ -78,12 +80,15 @@ def _backends() -> list[str]:
     return ["python"] + (["rust"] if importlib.util.find_spec("refrain_core") else [])
 
 
-def _ir(amp=BRAINBIT, bindings=None):
-    return resolve(refrain.parse_file(str(PATH)), amp, bindings=bindings)
+def _ir(amp=BRAINBIT, choices=None):
+    """`choices` may name the mode (`threshold_style`) and the switches
+    (`artifact_guard`, `drowsy_guard`, `chime`: "on"/"off"); the switches are
+    compile-time settings since 1.7.0."""
+    return resolve(refrain.parse_file(str(PATH)), amp, **split(choices))
 
 
-def _json(amp=Q21, bindings=None) -> dict:
-    return ir_to_json_obj(_ir(amp, bindings))
+def _json(amp=Q21, choices=None) -> dict:
+    return ir_to_json_obj(_ir(amp, choices))
 
 
 def _named(call: dict) -> dict:
@@ -132,7 +137,7 @@ def _warmup(seed=1):
     return _signal(WARMUP_S, [(14.0, 1.5), (10.0, 4.0), (25.0, 1.5)], seed=seed)
 
 
-def _run(block, *, backend="rust", warm=None, bindings=None, pins=PINS, amp=BRAINBIT, rates=None):
+def _run(block, *, backend="rust", warm=None, choices=None, pins=PINS, amp=BRAINBIT, rates=None):
     """Warm-up then block, stepped like a host.
 
     Returns (streams, block_start_sample, events), events as (sample, channel).
@@ -142,7 +147,7 @@ def _run(block, *, backend="rust", warm=None, bindings=None, pins=PINS, amp=BRAI
     """
     if backend == "rust" and "rust" not in _backends():
         backend = "python"
-    ir = _ir(amp, bindings)
+    ir = _ir(amp, choices)
     chans = tuple(sorted(amp.channel_names()))
     ev = Evaluator.live(ir, sample_rate_hz=float(FS), channel_names=chans,
                         backend=backend, record_streams=True)
@@ -425,11 +430,15 @@ def test_muscle_guard_is_off_by_default_and_mutes_when_switched_on(backend):
     block, burst = _muscle_block()
     s, start, _ = _run(block, backend=backend)
     assert (s["output/audio_gain"][start:][burst] > 0.5).all(), "off: 80 Hz does not touch the volume"
-    s, start, _ = _run(block, backend=backend, bindings={"artifact_guard": "on"},
+    s, start, _ = _run(block, backend=backend, choices={"artifact_guard": "on"},
                        pins={**PINS, "emg_guard_uv": 1.0})
     g = s["output/audio_gain"][start:]
     assert (g[burst] == 0.0).all(), "on: the volume is cut for the burst"
     assert (g[burst.stop + FS:] > 0.5).all() and (g[2 * FS: burst.start - FS] > 0.5).all()
+    # Switched on mid-session instead (a live switch since 1.7.0): set with the
+    # pins at the start of the block, on the default program. Same cut.
+    live, start, _ = _run(block, backend=backend, pins={**PINS, "emg_guard_uv": 1.0, "artifact_guard": 1.0})
+    np.testing.assert_array_equal(live["output/audio_gain"][start + FS // 10:], g[FS // 10:])
 
 
 # --------------------------------------------------------------------------
@@ -486,7 +495,7 @@ def _sustained_rise(style):
     """Wandering rhythms through the warm-up, then 13-15 Hz at twice that level for four minutes."""
     warm = _rhythms(WARMUP_S, seed=21)
     block = _rhythms(240.0, seed=22, up=3.0)
-    return _run(block, warm=warm, bindings={"threshold_style": style}, pins=None, rates=OLD_RATES)
+    return _run(block, warm=warm, choices={"threshold_style": style}, pins=None, rates=OLD_RATES)
 
 
 def test_default_style_holds_the_thresholds_where_the_warm_up_put_them():
@@ -567,7 +576,7 @@ def test_the_chime_waits_half_a_second_on_target_and_is_spaced_by_the_host():
 
 @pytest.mark.parametrize("backend", _backends())
 def test_one_chime_per_sustained_hold_by_default_and_none_when_switched_off(backend):
-    _, _, events = _run(_on_off_block(), backend=backend, bindings={"chime": "off"})
+    _, _, events = _run(_on_off_block(), backend=backend, choices={"chime": "off"})
     assert events == []
     s, start, events = _run(_on_off_block(), backend=backend)
     assert [c for _, c in events] == ["audio_chime"] * 5, events
@@ -654,8 +663,7 @@ def _drowsy_run(block, **kw):
 
 def test_drowsiness_guard_defaults_on_5_to_8_hz_30_s_margin_1_5():
     ir = _json()
-    mode = PATH.read_text().split("drowsy_guard = mode {", 1)[1].split("}", 1)[0]
-    assert 'default = "on"' in mode
+    assert_switch(_ir(Q21), "drowsy_guard", True)  # a live switch since 1.7.0
     assert ir["controls"]["drowsy_margin"]["default"]["value"] == DROWSY_MARGIN
     args = _named(ir["derives"]["theta_envelope"]["expression"])
     assert [e["default"] for e in args["band"]["elements"]] == list(DROWSY_BAND)
@@ -663,7 +671,7 @@ def test_drowsiness_guard_defaults_on_5_to_8_hz_30_s_margin_1_5():
     assert (window, src) == ([DROWSY_WINDOW_S * 1000.0], "derive/theta_envelope")
     # Held in both styles: the limit is the seeded base level, never a percentile.
     for style in ("baseline", "adaptive"):
-        t = _json(bindings={"threshold_style": style})["thresholds"]["drowsy_guard_t"]
+        t = _json(choices={"threshold_style": style})["thresholds"]["drowsy_guard_t"]
         assert "percentile" not in str(t), style
 
 
@@ -731,7 +739,7 @@ def test_a_rise_of_alpha_does_not_trip_the_drowsiness_guard():
 @pytest.mark.parametrize("style", ["baseline", "adaptive"])
 def test_the_drowsiness_limit_is_held_from_the_warm_up_in_either_style(style):
     s, start, _ = _drowsy_run(_slow_block([(60, SLOW_UV), (120, 2.5 * SLOW_UV), (60, SLOW_UV)]),
-                              bindings={"threshold_style": style})
+                              choices={"threshold_style": style})
     limit = s["drowsy_guard_t"][start:]
     assert np.ptp(limit) == 0.0, style
     # And it is the warm-up's level: the median of the 30 s average over the
@@ -742,11 +750,11 @@ def test_the_drowsiness_limit_is_held_from_the_warm_up_in_either_style(style):
 
 @pytest.mark.parametrize("backend", _backends())
 def test_drowsiness_guard_off_changes_nothing_else(backend):
-    # The same rise that the guard cuts: with the mode off its limit is out of
+    # The same rise that the guard cuts: with the switch off its limit is out of
     # reach, nothing is cut, and the volume is the two scores' product throughout.
     block = _slow_block([(60, SLOW_UV), (150, 2.5 * SLOW_UV)])
     on, start, _ = _drowsy_run(block, backend=backend)
-    off, _, _ = _drowsy_run(block, backend=backend, bindings={"drowsy_guard": "off"})
+    off, _, _ = _drowsy_run(block, backend=backend, choices={"drowsy_guard": "off"})
     assert (on["output/audio_gain"][start:] == 0.0).any()
     assert not (off["drowsy_guard_level"] > off["drowsy_guard_t"]).any()
     assert off["drowsy_guard_t"][start] >= 1e8

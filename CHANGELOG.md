@@ -2,6 +2,56 @@
 
 ## Unreleased
 
+### Changed (hosts must act)
+- **The on/off guards are run-time switches, not modes.** Every `mode` whose
+  choices were exactly `"on"` / `"off"` is now a `boolean` control (refrain
+  0.31): same name, same label, default `"on"` -> `true` / `"off"` ->
+  `false`, and `live_tunable = true`. Each only ever chose a value
+  (`absolute(value: ...)` or `percentile(target_pct: ...)`), so the run-time
+  choice `x ? a : b` replaces the compile-time `x == "on" ? a : b`, and the
+  compiled program no longer depends on it. For a host:
+  - set a switch before compiling through `settings={"artifact_guard":
+    False}`, not `bindings={"artifact_guard": "off"}` (a binding of a
+    boolean is refused);
+  - or flip it during the session with `set_control("artifact_guard", 0.0)`
+    (`1.0` on). Set the starting position through `settings`: on a protocol
+    with an autopilot, a `set_control` before `start` is logged by the
+    advisor as a manual change (`changed_manually`), a setting is not;
+  - compile once per combination of the modes that remain: no protocol has
+    more than 8 any more (`tests/test_mode_combinations.py` pins it).
+
+  | Protocol (version) | Control: mode -> `boolean` (default) | Mode combinations |
+  | --- | --- | --- |
+  | `alpha_theta` 1.4.0 -> 1.5.0 | `delta_guard` ("on" -> true), `artifact_guard` ("on" -> true) | 8 -> 2 |
+  | `alpha_theta_narrowband` 1.5.0 -> 1.6.0 | `slow_guard` ("on" -> true), `fast_guard` ("on" -> true) | 4 -> 1 |
+  | `alpha_theta_narrowband_melodic` 1.1.0 -> 1.2.0 | `slow_guard` ("on" -> true), `fast_guard` ("on" -> true) | 4 -> 1 |
+  | `alpha_theta_narrowband_theta_rise` 1.1.0 -> 1.2.0 | `slow_guard` ("on" -> true), `fast_guard` ("on" -> true) | 4 -> 1 |
+  | `alpha_up` 1.0.0 -> 1.1.0 | `artifact_guard` ("on" -> true) | 4 -> 2 |
+  | `beta_attention` 1.0.0 -> 1.1.0 | `artifact_guard` ("on" -> true) | 4 -> 2 |
+  | `high_beta_down` 1.0.0 -> 1.1.0 | `artifact_guard` ("on" -> true) | 4 -> 2 |
+  | `lowbeta_up_alpha_down_volume` 1.6.0 -> 1.7.0 | `artifact_guard` ("off" -> false), `drowsy_guard` ("on" -> true), `chime` ("on" -> true) | 16 -> 2 |
+  | `smr` 1.0.0 -> 1.1.0 | `artifact_guard` ("on" -> true) | 4 -> 2 |
+  | `smr_burst` 1.2.0 -> 1.3.0 | `artifact_guard` ("on" -> true) | 4 -> 2 |
+  | `smr_consolidated` 1.6.0 -> 1.7.0 | `artifact_guard` ("on" -> true), `drowsy_guard` ("off" -> false), `eye_guard` ("on" -> true) | 64 -> 8 |
+  | `smr_consolidated_weighted` 1.4.0 -> 1.5.0 | `artifact_guard` ("on" -> true), `drowsy_guard` ("off" -> false), `eye_guard` ("on" -> true) | 64 -> 8 |
+  | `smr_spindle` 1.2.0 -> 1.3.0 | `artifact_guard` ("on" -> true) | 4 -> 2 |
+  | `theta_down` 1.1.0 -> 1.2.0 | `artifact_guard` ("on" -> true), `eye_guard` ("on" -> true) | 32 -> 8 |
+
+  The modes that stay are the structural ones, which choose between
+  `absolute(...)` and `percentile(...)` (and, for the guard styles, a
+  divisor): `threshold_style`, `guard_style`, `emg_guard_style`. Minor version
+  bump on each file, as for the session-length settings in 0.7.0.
+- **A switched-off guard's base level is still seeded.** In the old "off"
+  program a guard's seeded control (`drowsy_guard_uv`, `eye_guard_uv`,
+  `emg_guard_uv`) was dead and its seed was dropped; one program now carries
+  both positions, so `seed_report()` lists it whichever way the switch is set,
+  and switching the guard on mid-session uses the measured level.
+- `tools/session_report` and `tools/guard_replay.py` pass a recorded or
+  `--set` on/off value for a `boolean` control as a setting, so sessions
+  recorded with the old modes still replay.
+- **Needs `refrain >= 0.31.0`** for resolver and core (IR-JSON 0.10); CI
+  pins refrain 0.31.0.
+
 ## 0.11.0 — low-beta volume trains both bands
 
 ### Changed

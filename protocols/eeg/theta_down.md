@@ -4,9 +4,13 @@ Companion guide for `theta_down.refrain`.
 
 ## Status
 
-- Version 1.1.0, `status = "draft"`, evidence tier `exploratory`.
-- Needs Refrain 0.29 or later (the eye guard's hold). A host on an older
-  engine cannot load it.
+- Version 1.2.0, `status = "draft"`, evidence tier `exploratory`.
+- Needs Refrain 0.31 or later: `artifact_guard` and `eye_guard` are run-time
+  switches (`boolean` controls) since 1.2.0. A host sets them before
+  compiling through `settings` (true/false), or during the session with
+  `set_control` (1.0 on, 0.0 off); they are no longer modes and must not be
+  passed in `bindings`. The modes left make 8 compiled programs, down from
+  32. (The eye guard's hold already needed 0.29.)
 - Untested in training: no one has trained on this protocol. What is
   established is how it behaves on recordings and synthetic signals, not any
   effect of training.
@@ -113,9 +117,9 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
 | `*_guard_uv` | seeded from the warm-up | the guard's base level (warm-up median); the limit is this times the margin; live |
 | `hbeta_inhibit_rate`, `artifact_strictness` | 95, 95 | adaptive style only - they do nothing in the default held style |
 | `eye_guard_floor_uv` | 7 uV | the lowest the eye guard's limit may be, whatever the warm-up measured; live. Lower catches smaller blinks on a very quiet contact and brings back the risk in the note below; 0 turns the floor off |
-| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard and its limit (x its warm-up level); live. A higher margin holds the tone less often and lets more blinks through. The 200 ms the hold lasts after the guard lets go is fixed in the file |
+| `eye_guard`, `eye_guard_margin` | on, 2.0 | the eye guard (a switch) and its limit (x its warm-up level); both live. A higher margin holds the tone less often and lets more blinks through. The 200 ms the hold lasts after the guard lets go is fixed in the file |
 | `guard_debounce` | 100 ms | how long an excursion must last before a guard cuts the tone; fixed when compiled |
-| `artifact_guard` | on | "off" disables the muscle guard |
+| `artifact_guard` | on | a switch, live: off disables the muscle guard |
 | `block_len`, `block_count` | 5 min, 4 | session length; fixed when compiled |
 
 ## Practitioner notes
@@ -178,8 +182,8 @@ The muscle and high-beta guards wait for activity to last `guard_debounce`
   guard (the host's `held` indicator, where it has one, confirms it). Check
   for frequent blinking or eye movement, a slow wobble from an unsettled
   contact, or a frontal placement. Raising `eye_guard_margin` releases it;
-  so does restarting with a settled warm-up. `eye_guard = "off"` removes the
-  hold, and blinks then dip the tone and are scored.
+  so does restarting with a settled warm-up. Switching `eye_guard` off (live)
+  removes the hold, and blinks then dip the tone and are scored.
 - **On some contacts the guards fire much more.** On seven recordings from
   2026-11-30 (measured at version 1.0.0, not re-measured) the tone was on
   70-98% of block time; on one, the muscle guard
@@ -232,6 +236,10 @@ a session. Nothing here establishes a benefit of training.
 
 ## Revision history
 
+- 1.2.0: `artifact_guard` and `eye_guard` become run-time switches
+  (`boolean`, Refrain 0.31) instead of modes: same names and defaults, live,
+  set before compiling through `settings`. 8 compiled programs instead of 32.
+  See `CHANGELOG.md`.
 - 1.1.0 (2026-12-01): the eye guard holds the tone through a blink (it only
   paused reward credit before, and the tone dipped). The theta reading's
   delay goes from 340 to 400 ms so the guard is usually up before a blink
