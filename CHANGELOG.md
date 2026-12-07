@@ -49,9 +49,8 @@
 - `tools/session_report` and `tools/guard_replay.py` pass a recorded or
   `--set` on/off value for a `boolean` control as a setting, so sessions
   recorded with the old modes still replay.
-- **Needs `refrain >= 0.31.0`** for resolver and core (IR-JSON 0.10). CI
-  still pins refrain 0.30.0 until 0.31.0 is released; `catalog.json` is
-  rebuilt then.
+- **Needs `refrain >= 0.31.0`** for resolver and core (IR-JSON 0.10); CI
+  pins refrain 0.31.0.
 
 ## 0.11.0 — low-beta volume trains both bands
 
