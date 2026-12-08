@@ -262,13 +262,6 @@
         ],
         "author": "Peak Mind",
         "citation": "Egner & Gruzelier 2004 (J Neurotherapy 8(1), 43-57); Ros et al. 2009 (BMC Neuroscience 10:87)",
-        "review_version": 1.0,
-        "review_ratio_stream": "theta_alpha_ratio",
-        "review_literal_threshold": 1.0,
-        "review_numerator_stream": "theta_envelope",
-        "review_denominator_stream": "alpha_envelope",
-        "review_numerator_label": "Theta",
-        "review_denominator_label": "Alpha",
         "advanced_controls": [
           "site",
           "block_len",

@@ -92,8 +92,10 @@ def test_it_is_the_published_design_at_its_defaults():
     assert [(p["name"], p["duration_ms"], bool(p.get("output_muted"))) for p in phases] == [
         ("baseline", 120_000.0, True),
         ("training", 900_000.0, False),
-        ("close", 60_000.0, True),
     ]
+    # The Recorder refuses a review contract with no ratio target control, and
+    # this protocol has no ratio target: it must declare none of it.
+    assert not [k for k in ir.meta.fields if k.startswith("review_")]
     for name in ("gongs", "delta_guard", "artifact_guard"):
         assert_switch(ir, name, default=True)
 
@@ -137,11 +139,11 @@ def test_thresholds_are_seeded_from_the_baseline_and_then_held(backend):
 
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("theta_uv,alpha_uv,brook,ocean", [
-    (2.0, 4.0, FLOOR, FLOOR),                  # both under half threshold: the floor
-    (2.0, 10.0, FLOOR + 0.85 * 0.5, FLOOR),    # alpha at its threshold: brook half way
-    (2.0, 16.0, 1.0, FLOOR),                   # alpha at 1.6x: brook full
-    (6.6, 16.0, FLOOR, FLOOR + 0.85 * 0.6),    # theta just over threshold: ocean takes over
-    (9.5, 4.0, FLOOR, 1.0),                    # theta at 1.6x: ocean full
+    (2.0, 4.0, FLOOR, 0.0),                    # neither band up: the brook at its floor
+    (2.0, 10.0, FLOOR + 0.85 * 0.5, 0.0),      # alpha at its threshold: brook half way
+    (2.0, 16.0, 1.0, 0.0),                     # alpha at 1.6x: brook full
+    (6.6, 16.0, 0.0, FLOOR + 0.85 * 0.6),      # theta just over threshold: ocean takes over
+    (9.5, 4.0, 0.0, 1.0),                      # theta at 1.6x: ocean full
 ])
 def test_levels_follow_each_band_and_the_ocean_has_priority(theta_uv, alpha_uv, brook, ocean, backend):
     ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
@@ -168,8 +170,19 @@ def test_a_band_that_stays_over_threshold_sounds_its_gong_once(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_the_high_gong_waits_for_the_brook_to_be_the_current_sound(backend):
+    ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
+    _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
+    ev.set_control("alpha_threshold_uv", 10.0)
+    ev.set_control("theta_threshold_uv", 6.0)
+    # Both bands well over: the ocean is current, so only the low gong.
+    _, events = _step(ev, _tone(10, theta_uv=12, alpha_uv=20, start=4))
+    assert events == ["feedback_theta_gong"]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_switching_the_gongs_off_leaves_the_water_alone(backend):
-    x = np.concatenate([_tone(4, 6, 10), _tone(10, 12, 20, start=4)])
+    x = np.concatenate([_tone(4, 6, 10), _tone(10, 12, 3, start=4), _tone(10, 2, 20, start=14)])
     out = {}
     for gongs in (True, False):
         ev = _live(_short(delta_guard=False, artifact_guard=False, gongs=gongs), backend)
@@ -235,3 +248,21 @@ def test_with_both_guards_on_a_jolt_is_held_and_does_not_go_silent(backend):
     out, _ = _step(ev, np.concatenate([_jolt(8), _tone(8, theta_uv=7, alpha_uv=4, start=10)]))
     assert (out["output/feedback_ocean"] > 0).all()
     assert np.ptp(out["output/feedback_ocean"][FS // 5:FS // 2]) == 0   # held during the jolt
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_exactly_one_of_the_two_sounds_is_up_at_any_moment(backend):
+    """The Recorder's mixer has one active layer; so did the published software."""
+    ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
+    _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
+    ev.set_control("alpha_threshold_uv", 10.0)
+    ev.set_control("theta_threshold_uv", 6.0)
+    t = 4 + np.arange(12 * FS) / FS
+    theta = 6.0 + 4.0 * np.sin(2 * np.pi * 0.25 * t)     # swings across its threshold
+    x = theta * np.sin(2 * np.pi * 6.5 * t) + 10 * np.sin(2 * np.pi * 9.5 * t)
+    out, _ = _step(ev, x)
+    brook, ocean = out["output/feedback_brook"][FS:], out["output/feedback_ocean"][FS:]
+    assert ((brook > 0) ^ (ocean > 0)).all()
+    assert (brook > 0).any() and (ocean > 0).any()
+    assert brook[brook > 0].min() >= FLOOR - 1e-9
+    assert ocean[ocean > 0].min() >= FLOOR + 0.85 * 0.5 - 1e-6

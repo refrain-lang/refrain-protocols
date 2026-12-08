@@ -7,10 +7,10 @@ Companion guide for [`alpha_theta_soundscape.refrain`](alpha_theta_soundscape.re
 | Field | Value |
 | --- | --- |
 | Protocol version | 1.0.0 |
-| Library status | **Draft — not run on a person, and no host can play it yet** |
+| Library status | **Draft — not run on a person; playable in Coherence Recorder only with a folder of sounds (see Feedback)** |
 | Evidence tag | Probable |
 | Default site | Pz, referenced to the amplifier reference |
-| Default session | 18 minutes: 2 quiet, 15 with feedback, 1 quiet |
+| Default session | 17 minutes: 2 quiet, then 15 with feedback |
 
 What has been checked in this implementation:
 
@@ -27,15 +27,19 @@ What has been checked in this implementation:
 - A replay of **real eyes-closed EEG** at Pz: six people from the public
   OpenNeuro ds003478 resting set, about 82 seconds of feedback each after a
   60-second baseline, 8.2 minutes in all, everyone awake. It set three
-  defaults (below) and is recorded in the protocol file's header. It is not
-  pinned by a test, because the recordings are not in this repository.
+  defaults (below). `tools/soundscape_rest_rates.py` reproduces the table
+  from the recordings; it is not a test, because the recordings are not in
+  this repository.
 
 | Measured on the real EEG | Result |
 | --- | --- |
-| Gongs played per minute, both kinds together, by time over threshold | 1 s: 5.5 · 2 s: 3.5 · **3 s: 1.9** · 4 s: 1.1 · 5 s: 0.5 |
-| Sleep guard up while awake, as first written (2 s smoothing, no minimum time) | 1.6% of the time; 5.5% for one person |
-| Sleep guard up while awake, as shipped (0.5 s smoothing, 5 s over the limit) | Never |
+| Gongs played per minute, both kinds together, by time over threshold | 1 s: 4.5 · **2 s: 2.1** · 3 s: 0.85 · 4 s: 0.49 · 5 s: 0.24 |
+| The same at the 2 s default, by kind | High (alpha) 0.6 · low (theta) 1.5 |
+| High gongs at 3 s | None in 8.2 minutes |
+| Sleep guard up while awake | Never (a first draft with no minimum time: 1.6%, and 5.5% for one person) |
+| Movement guard up at rest | Never |
 | Largest value of the whole-trace level, as a multiple of its baseline median | 2.3 to 4.0 across people |
+| Share of time the ocean was the current sound | 19–58% by person |
 | Time over threshold after seeding | 23–58%, except one person at 12% (alpha) and 19% (theta) |
 
 What has not been checked:
@@ -48,8 +52,9 @@ What has not been checked:
   the level curve, the floor, and the layer attack and release.
 - The behavioural fuzz gate. It skips this file, because it cannot yet
   represent a threshold whose value is a control.
-- Playback. No sound pack with a brook, an ocean and two gongs exists in any
-  host, and no host has been run against the four outputs below.
+- Playback in a host. The outputs were checked against how Coherence
+  Recorder's mixer reads a feedback declaration (see Feedback), but no
+  session has been run in it, and no sound pack ships for it.
 
 ## Purpose
 
@@ -59,9 +64,11 @@ same laboratory using the same software. It exists so that the library has
 one alpha/theta protocol whose behaviour can be traced, line by line, to a
 published method.
 
-Two background sounds play together for the whole feedback period. A brook
-follows 8–11 Hz and ocean waves follow 5–8 Hz. A band that stays over its
-threshold also sounds a gong. The person training is asked to relax deeply
+One of two background sounds is always the current one: ocean waves while
+5–8 Hz is over its threshold, a brook the rest of the time. The host
+cross-fades between them, so what is heard is a blend that leans toward the
+ocean as theta spends more of its time over threshold. A band that stays over
+its threshold also sounds a gong. The person training is asked to relax deeply
 and let the feedback guide them toward hearing more of the theta sound,
 without falling asleep [1, 2].
 
@@ -69,6 +76,14 @@ It differs from the library's other three alpha/theta protocols in what it
 does **not** have: no theta/alpha ratio target, no crossover gate, and no
 sound that marks a crossover. The listener hears the brook give way to the
 ocean.
+
+**Why one sound at a time and not two independent levels.** The papers ask
+the person to maximise the time spent hearing the theta sound, which only
+means something if that sound is not always present. The software they used
+is documented as cross-fading a single environment sound from stream to
+ocean, choosing the ocean when both bands are over threshold [5]. It is also
+the only form Coherence Recorder's mixer can play today: it has one active
+layer.
 
 ## Signal path and training rule
 
@@ -88,22 +103,38 @@ the last 110 seconds. That places each band over its threshold about 45% of
 the time, the middle of the 30–60% the paper used for its starting thresholds
 [1]. After that they are **held**: nothing moves them but the operator.
 
-**Sound levels.** Each sound has a level between 0.15 and 1:
+**Which sound.** While theta is at or over its threshold the ocean is the
+current sound, whatever alpha is doing. That is the ocean's priority [2]. The
+rest of the time the brook is. The other sound's output is zero, so exactly
+one of the two is above zero at any moment.
+
+**How loud.** The current sound's level follows its own band:
 
 - at or below half the band's threshold, 0.15;
 - at the threshold, 0.575;
 - at one and a half times the threshold or above, 1;
 - linear in between.
 
-While theta is at or over its threshold the brook drops to 0.15 whatever
-alpha is doing. That is the ocean's priority [2].
+The ocean is current only at or over its threshold, so it runs from 0.575 to
+1. The brook can sit at 0.15, which is what keeps the session from going
+silent when neither band is up.
 
-**Gongs.** A band that stays over its threshold for `gong_hold` (3 s) sounds
-its gong once. It must then be under the threshold for 2 s before the same
-gong can sound again, and the host is asked to leave at least 8 s between two
-gongs of the same kind. On the real EEG a stretch over threshold lasted 0.5
-to 0.7 s at the median and 1.8 to 2.9 s at the 90th percentile, so three
-seconds picks out the long stretches: about one gong of each kind a minute.
+On the real EEG a stretch of theta over threshold lasted about half a second
+at the median. The outputs therefore switch often, and the smooth blend the
+listener hears comes from the host's three-second cross-fade, not from this
+file.
+
+**Gongs.** A gong belongs to the current sound. The low gong sounds once
+theta has stayed over its threshold for `gong_hold` (2 s). The high gong
+sounds once alpha has stayed over its threshold for the same time **while
+theta stayed under its own**, that is, while the brook was the current sound.
+So the low gong replaces the high one as the ocean takes over [5], and two
+gongs are never closer together than `gong_hold`. After sounding, a gong's
+condition must be false for 2 s before it can sound again, and the host is
+asked to leave at least 8 s between two gongs of the same kind. On the real
+EEG a stretch over threshold lasted 0.5 to 0.7 s at the median and 1.8 to
+2.9 s at the 90th percentile, so two seconds picks out the long stretches:
+about two gongs a minute in all.
 
 **Guards.**
 
@@ -132,7 +163,6 @@ second. It exists for scoring and review. Nothing sounds on it.
 | --- | ---: | --- | --- |
 | Baseline | 2 min | Quiet | Eyes closed and still; seeds both thresholds and both guard limits [1] |
 | Training | 15 min | Active | One continuous period of feedback [1] |
-| Close | 1 min | Quiet | Sound has stopped; time to reorient (ours) |
 
 The feedback length can be set from 15 to 27 minutes before the session
 starts; 27 minutes is the 2009 study's length [2]. There is no rest and no
@@ -144,8 +174,9 @@ length. That is Refrain's rule for a seeded control, not a fault in the
 recording. Start again.
 
 The paper faded the sound out slowly at the end [1]. This file cannot express
-a fade; the layers' six-second release is all that happens when Close begins.
-A longer fade is the host's to add.
+a fade, and it deliberately has no closing quiet stage: in Coherence Recorder
+a muted stage cuts the sound in a tenth of a second, while stopping a session
+fades it over two seconds. A slow fade is the host's to add.
 
 ## Feedback
 
@@ -154,22 +185,47 @@ host's decision.
 
 | Output | Kind | Asset role | Meaning |
 | --- | --- | --- | --- |
-| `feedback_brook` | Layer, 0.15–1 | `brook` | Alpha level, giving way to the ocean |
-| `feedback_ocean` | Layer, 0.15–1 | `ocean` | Theta level |
-| `feedback_alpha_gong` | Event | `gong_high` | Alpha has stayed over its threshold |
+| `feedback_brook` | Layer, 0 or 0.15–1 | `brook` | Current when theta is under its threshold; follows alpha |
+| `feedback_ocean` | Layer, 0 or 0.575–1 | `ocean` | Current when theta is at or over its threshold; follows theta |
+| `feedback_alpha_gong` | Event | `gong_high` | Alpha has stayed over its threshold while the brook was current |
 | `feedback_theta_gong` | Event | `gong_low` | Theta has stayed over its threshold |
 
-The layers ask for a three-second attack and a six-second release, so a level
-change is heard as a swell and never as a switch. The water is the
-background: the declaration turns the separate external background off.
+The layers ask for a three-second attack and a six-second release, so a
+change of sound is heard as a cross-fade and never as a switch. The water is
+the background: the declaration turns the separate external background off.
 
 **How loud a gong is cannot be set here.** An event carries no level. The
 gongs are meant to be quiet, well under the water, and that has to be built
-into the sound pack and the host's trims.
+into the sound files and the host's gong level.
 
-No sound pack is named, because none exists yet. A host that does not read
-the `feedback` declaration will play nothing: there is no `audio_gain` or
-`audio_chime` fallback.
+A host that does not read the `feedback` declaration will play nothing:
+there is no `audio_gain` or `audio_chime` fallback.
+
+### In Coherence Recorder today
+
+Read from the Recorder's source on 2026-12-07; none of it has been run with
+this protocol.
+
+- **It needs a folder of sounds.** No pack is bundled for this protocol, so
+  Start stays disabled until "Folder of sounds" names a folder holding
+  `brook.wav` and `ocean.wav` (stereo, 16-bit, 44.1 kHz, the same length,
+  longer than ten seconds) and `gong_high.wav` and `gong_low.wav` (mono,
+  16-bit, 44.1 kHz).
+- **Load the file with "Open protocol file…"** until the Recorder's pin on
+  this library moves to a release that contains it.
+- **The sleep guard is a quiet brook, not silence.** While a guard mutes the
+  outputs, the Recorder keeps its first layer playing at a tenth of its
+  level. A movement is held as described above.
+- **One gong level for both gongs.** It defaults to 35%, and its control is
+  not shown for this kind of feedback, so set it in a gong-style protocol's
+  setup first or make the gong files quiet.
+- **A new gong cuts off one that is still ringing.** Both gongs share one
+  voice. Keep the files short.
+- **The per-layer trim and single-layer preview controls do not work** for
+  these layer names. The feedback ceiling, the contrast and release controls
+  and "Preview all" do.
+- **Choose "Continuous texture", not "Gongs (legacy)".** The legacy choice
+  would run silent.
 
 ## Controls
 
@@ -178,7 +234,7 @@ the `feedback` declaration will play nothing: there is no `audio_gain` or
 | Alpha threshold | seeded (8.0 µV if unseeded) | 0.5–100 µV | Yes | Gong threshold for alpha, and the anchor of the brook's level curve |
 | Theta threshold | seeded (6.0 µV if unseeded) | 0.5–100 µV | Yes | Gong threshold for theta, the anchor of the ocean's level curve, and the point at which the brook gives way |
 | Gongs | On | On / off | Yes | Off silences both gongs and changes nothing else |
-| Time over threshold before a gong | 3 s | 0.5–5 s | Yes | Longer makes gongs rarer: see the measured rates under Status |
+| Time over threshold before a gong | 2 s | 0.5–5 s | Yes | Longer makes gongs rarer, and at 3 s the high gong all but disappears: see the measured rates under Status. A host sets it in milliseconds |
 | Feedback length | 15 min | 15–27 min | No | Length of the Training stage |
 | Training site | Pz | Host-supported placements | No | Active electrode |
 | Theta band | 5–8 Hz | low edge 4–6, high edge 7–8 | No | The 2009 study used 4–7 Hz [2] |
@@ -203,13 +259,13 @@ There is no autopilot. The paper's thresholds were set and moved by a person.
 - **Watch for sleep.** In the source study the experimenter watched the EEG
   for sleep spindles and nudged the person awake [1]. The sleep guard is a
   backstop that makes the sound go quiet; it does not wake anyone.
-- **A quiet stretch has three possible causes**: the Baseline or Close stage,
-  the sleep guard, or a failed baseline. Check the stage and the guard
-  readout before changing anything.
+- **A quiet stretch has three possible causes**: the Baseline stage, the
+  sleep guard, or a failed baseline. Check the stage and the guard readout
+  before changing anything.
 - **Check the gong level before the person settles.** Use the previews.
 - **Allow time afterwards.** Practitioners have reported people feeling
-  "spacey" after eyes-closed alpha/theta sessions [3, 4]. The Close stage is
-  one minute; give more if needed.
+  "spacey" after eyes-closed alpha/theta sessions [3, 4]. The session ends
+  when the feedback does; let the person stay put until they are ready.
 - The person should be reclined, eyes closed, wearing headphones, and should
   have had the two sounds explained beforehand [1, 2].
 
@@ -221,9 +277,11 @@ position of the gong switch, and the stage boundaries.
 
 The papers scored a session by averaging theta, alpha and their ratio over
 consecutive three-minute periods and looking at the trend across periods [1].
-`review_ratio_stream` names `theta_alpha_ratio` for that. This file declares
-no `review_target_control`, because it has no ratio target; a host that
-requires one will need a change before it can show its alpha/theta review.
+`theta_alpha_ratio` is derived for that. This file declares no `review_*`
+metadata: Coherence Recorder's review contract requires a ratio target
+control and refuses to start a protocol that declares the rest without one,
+and this protocol has no ratio target. The Recorder then finds the theta and
+alpha envelopes by name.
 
 Time over threshold per band is the measure the operator steers by, and it is
 not yet a declared output. It can be computed from the saved envelopes and
@@ -242,13 +300,16 @@ state or an effect on the person.
 | Thresholds over 30–60% of the time at the start | [1] | Stated as a range | 45%, the middle |
 | Thresholds kept within 30–65% by the experimenter | [1, 2] | Stated | Held values the operator moves; nothing automatic |
 | Brook level for alpha, ocean level for theta | [1, 2] | Stated; no level curve given | 15% floor, linear from half to one and a half times threshold |
-| Ocean has priority when both bands are over threshold | [2] | Stated | Brook drops to its floor |
-| High gong for alpha, low gong for theta, on supra-threshold activity | [1, 2] | Stated; no duration or spacing given | 3 s hold (set from the measured rates), 2 s re-arm, 8 s spacing |
+| One environment sound, cross-fading from stream to ocean | [5] | Described for the software the papers used | One output above zero at a time; the host's attack time does the cross-fade |
+| Ocean has priority when both bands are over threshold | [2, 5] | Stated | Ocean is the current sound whenever theta is at or over its threshold |
+| Brook when neither band is over threshold | Ours | Not stated | Brook at its floor |
+| High gong for alpha, low gong for theta, on supra-threshold activity | [1, 2] | Stated; no duration or spacing given | 2 s hold (set from the measured rates), 2 s re-arm, 8 s spacing |
+| Low tones replace high tones as the ocean takes over | [5] | Described for the software the papers used | The high gong needs theta under its threshold |
 | Gong switch | Ours | Not in the sources | On by default, as published |
 | 1–4 Hz inhibit against sleep | [2] | Stated; no threshold or action given | Mute once the level has been over twice the baseline median for 5 s |
 | Feedback suspended on movement artifact | [1] | Limits set by eye around the raw trace | Hold at five times the baseline median of a 1–30 Hz level |
 | 15 minutes of continuous feedback | [1] | Stated; 27 min in [2] | Selectable 15–27 min |
-| Slow fade-out | [1] | Stated, no length | Not implemented; one quiet minute at the end |
+| Slow fade-out | [1] | Stated, no length | Not implemented; left to the host |
 | Three-minute-period learning measure | [1] | Stated | Named for review; not computed by the protocol |
 
 ## Evidence limits
@@ -286,6 +347,12 @@ establishes what the software does. It does not establish an effect.
    the need for practice standards in neurofeedback. *Journal of
    Neurotherapy, 12*(1), 79–88.
    [full text](https://isnr-jnt.org/article/view/16682/10648)
+
+5. EEG Software. "Alpha-Theta Basics", EEGer help pages.
+   [page](https://ellipse-marlin-482e.squarespace.com/eeger-answers/alpha-theta-basics)
+   (read 2026-12-07; the page carries EEGer's name but is served from a
+   site-builder address, so treat it as vendor documentation of uncertain
+   permanence).
 
 ## Revision history
 
