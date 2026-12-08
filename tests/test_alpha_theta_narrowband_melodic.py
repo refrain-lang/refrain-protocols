@@ -85,8 +85,13 @@ def test_melodic_approach_has_an_audible_floor_before_crossover():
         "duration = 2 s;  output_muted = true", 1,
     ).replace("window = 60 s; target_pct = 50", "window = 1 s; target_pct = 50")
     ir = resolve(parse(source), amp=AMP, settings={"slow_guard": False, "fast_guard": False})
+    # The engine reads the montage from the amp's full channel set; a lone
+    # "Pz" column resolves to a zero input, and this test then passed on
+    # silence: the ratio read 0, and the floor is the floor with no signal.
+    channels = tuple(sorted(AMP.channel_names()))
+    pz = [c.upper() for c in channels].index("PZ")
     evaluator = Evaluator.live(
-        ir, sample_rate_hz=250, channel_names=("Pz",),
+        ir, sample_rate_hz=250, channel_names=channels,
         record_streams=True, backend="python",
     )
     evaluator.start()
@@ -95,6 +100,9 @@ def test_melodic_approach_has_an_audible_floor_before_crossover():
             evaluator.set_control("theta_reference_uv", 100.0)
         t = second + np.arange(250) / 250
         signal = 5 * np.sin(2 * np.pi * 7 * t) + 20 * np.sin(2 * np.pi * 10 * t)
-        evaluator.step_chunk(signal[:, None])
-    assert evaluator.last_taps()["derive/theta_alpha_ratio"] < 0.85
+        chunk = np.zeros((250, len(channels)))
+        chunk[:, pz] = signal
+        evaluator.step_chunk(chunk)
+    assert evaluator.last_streams()["raw"].std() > 1.0
+    assert 0.1 < evaluator.last_taps()["derive/theta_alpha_ratio"] < 0.85
     assert evaluator.last_streams()["output/feedback_approach"][-1] == pytest.approx(0.30, abs=0.03)

@@ -23,8 +23,21 @@
     `min_interval`;
   - `gongs` is a new run-time switch (default on);
   - it declares no `review_target_control`.
-  Not run on a person. The behavioural fuzz gate skips it (a threshold whose
-  value is a control).
+  Three defaults were set from a replay of real eyes-closed EEG (six people
+  from OpenNeuro ds003478, 8.2 minutes of feedback, all awake): a gong after
+  3 s over threshold (about two a minute in all, against 5.5 at 1 s), a sleep
+  guard that needs 5 s of slow activity (it never tripped on awake people and
+  no longer turns a movement into silence), and a movement limit at five
+  times the baseline level. Not run as a session, and not checked against
+  sleep. The behavioural fuzz gate skips it (a threshold whose value is a
+  control); its own tests run on both engines.
+
+### Fixed
+- `tests/test_alpha_theta_narrowband_melodic.py`: the audible-floor test fed
+  the engine a lone "Pz" column, which the q21 profile's linked-ears montage
+  reads as a zero input, so it passed on silence. It now feeds the amp's full
+  channel set and asserts the input is not zero. The protocol is unchanged
+  and the test still passes.
 
 ## 0.12.0 — on/off guards are run-time switches
 
