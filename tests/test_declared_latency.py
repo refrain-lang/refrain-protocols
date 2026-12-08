@@ -77,6 +77,9 @@ WAITING = {
     "alpha_theta_narrowband.refrain": _ALPHA_THETA,
     "alpha_theta_narrowband_melodic.refrain": _ALPHA_THETA,
     "alpha_theta_narrowband_theta_rise.refrain": _ALPHA_THETA,
+    # A replication: the four-stage chain carries the source paper's stated
+    # 0.5 s smoothing time constant. Migrates with the rest of the family.
+    "alpha_theta_soundscape.refrain": _ALPHA_THETA,
     "high_beta_down.refrain": "Stage 3 #5 high_beta_down (keep or retire)",
 }
 

@@ -1,6 +1,6 @@
 {
   "schema": "protocol-meta/1",
-  "count": 53,
+  "count": 54,
   "protocols": [
     {
       "file": "protocols/eeg/alpha_coherence.refrain",
@@ -237,6 +237,50 @@
           "fast_inhibit_rate",
           "crossover_dwell",
           "sustained_dwell"
+        ]
+      }
+    },
+    {
+      "file": "protocols/eeg/alpha_theta_soundscape.refrain",
+      "name": "alpha_theta_soundscape",
+      "draft": true,
+      "meta": {
+        "version": "1.0.0",
+        "evidence": "probable",
+        "description": "Alpha/theta with brook and ocean background sounds and per-band gongs, after Egner & Gruzelier 2004",
+        "title": "Deep meditative state \u2014 alpha/theta with brook and ocean",
+        "summary": "Eyes-closed posterior training where a brook follows alpha, ocean waves follow theta, and a quiet gong marks each band staying over its baseline threshold.",
+        "family": "alpha_theta",
+        "threshold_style": "baseline",
+        "feedback_style": "layered_texture",
+        "session_shape": "single",
+        "status": "draft",
+        "modality": "eeg",
+        "eyes": "closed",
+        "goals": [
+          "deep_meditative"
+        ],
+        "author": "Peak Mind",
+        "citation": "Egner & Gruzelier 2004 (J Neurotherapy 8(1), 43-57); Ros et al. 2009 (BMC Neuroscience 10:87)",
+        "review_version": 1.0,
+        "review_ratio_stream": "theta_alpha_ratio",
+        "review_literal_threshold": 1.0,
+        "review_numerator_stream": "theta_envelope",
+        "review_denominator_stream": "alpha_envelope",
+        "review_numerator_label": "Theta",
+        "review_denominator_label": "Alpha",
+        "advanced_controls": [
+          "site",
+          "block_len",
+          "theta_lo_hz",
+          "theta_hi_hz",
+          "alpha_lo_hz",
+          "alpha_hi_hz",
+          "gong_hold",
+          "delta_guard",
+          "delta_limit_uv",
+          "artifact_guard",
+          "artifact_limit_uv"
         ]
       }
     },

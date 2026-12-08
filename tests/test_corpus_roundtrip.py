@@ -96,6 +96,11 @@ KNOWN_GAPS = {
     # runnable, but catalog v1 cannot render them back through the visual
     # editor. Keep saves fail-closed until the editor supports this graph.
     "alpha_theta_narrowband_theta_rise.refrain",
+    # Reported as "control kind 'duration' not renderable" (`block_len`,
+    # `gong_hold`), the reason reached first. Behind it are a typed feedback
+    # section with two events and formula derives with conditionals, which
+    # catalog v1 has not been shown to round-trip either. Fail closed.
+    "alpha_theta_soundscape.refrain",
     # Out of subset for THREE independent reasons, only the first of which is
     # a clean verdict. Measured at refrain v0.24.0 by removing them one at a
     # time (an earlier version of this comment claimed one reason and a
