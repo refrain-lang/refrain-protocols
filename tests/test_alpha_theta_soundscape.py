@@ -6,6 +6,8 @@ none of them stands for a mental state.
 
 from pathlib import Path
 
+import importlib.util
+
 import numpy as np
 import pytest
 
@@ -28,6 +30,9 @@ FS = 250
 CHANNELS = tuple(sorted(AMP.channel_names()))
 PZ = [c.upper() for c in CHANNELS].index("PZ")
 FLOOR = 0.15
+# A recorder session runs the Rust engine whenever its wheel is installed, so
+# every behaviour below is checked on both.
+BACKENDS = ["python"] + (["rust"] if importlib.util.find_spec("refrain_core") else [])
 
 
 def _ir(**settings):
@@ -51,9 +56,9 @@ def _tone(seconds, theta_uv, alpha_uv, start=0.0):
     return theta_uv * np.sin(2 * np.pi * 6.5 * t) + alpha_uv * np.sin(2 * np.pi * 9.5 * t)
 
 
-def _live(ir):
+def _live(ir, backend="python"):
     ev = Evaluator.live(ir, sample_rate_hz=FS, channel_names=CHANNELS,
-                        record_streams=True, backend="python")
+                        record_streams=True, backend=backend)
     ev.start()
     return ev
 
@@ -107,7 +112,8 @@ def test_the_water_is_two_layers_and_the_gongs_are_two_events():
     assert ir.meta.fields["feedback_style"].value == "layered_texture"
 
 
-def test_thresholds_are_seeded_from_the_baseline_and_then_held():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_thresholds_are_seeded_from_the_baseline_and_then_held(backend):
     ir = _ir()
     seeds = ir_to_json_obj(ir)["controls"]
     for name in ("alpha_threshold_uv", "theta_threshold_uv"):
@@ -116,7 +122,7 @@ def test_thresholds_are_seeded_from_the_baseline_and_then_held():
         assert seed["window_samples"] == 110 * 256  # baked at the amp's 256 Hz
         assert "scale" not in seed
 
-    ev = _live(_short(delta_guard=False, artifact_guard=False))
+    ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
     # The seed is written on the first sample after the baseline, so step past it.
     _step(ev, _tone(5, theta_uv=6, alpha_uv=10))
     report = ev.seed_report()
@@ -129,6 +135,7 @@ def test_thresholds_are_seeded_from_the_baseline_and_then_held():
     assert ev.last_taps()["threshold/alpha_t"] == seeded
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("theta_uv,alpha_uv,brook,ocean", [
     (2.0, 4.0, FLOOR, FLOOR),                  # both under half threshold: the floor
     (2.0, 10.0, FLOOR + 0.85 * 0.5, FLOOR),    # alpha at its threshold: brook half way
@@ -136,8 +143,8 @@ def test_thresholds_are_seeded_from_the_baseline_and_then_held():
     (6.6, 16.0, FLOOR, FLOOR + 0.85 * 0.6),    # theta just over threshold: ocean takes over
     (9.5, 4.0, FLOOR, 1.0),                    # theta at 1.6x: ocean full
 ])
-def test_levels_follow_each_band_and_the_ocean_has_priority(theta_uv, alpha_uv, brook, ocean):
-    ev = _live(_short(delta_guard=False, artifact_guard=False))
+def test_levels_follow_each_band_and_the_ocean_has_priority(theta_uv, alpha_uv, brook, ocean, backend):
+    ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
     _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
     ev.set_control("alpha_threshold_uv", 10.0)
     ev.set_control("theta_threshold_uv", 6.0)
@@ -146,8 +153,9 @@ def test_levels_follow_each_band_and_the_ocean_has_priority(theta_uv, alpha_uv, 
     assert streams["output/feedback_ocean"][-FS:].mean() == pytest.approx(ocean, abs=0.06)
 
 
-def test_a_band_that_stays_over_threshold_sounds_its_gong_once():
-    ev = _live(_short(delta_guard=False, artifact_guard=False))
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_band_that_stays_over_threshold_sounds_its_gong_once(backend):
+    ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
     _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
     ev.set_control("alpha_threshold_uv", 10.0)
     ev.set_control("theta_threshold_uv", 6.0)
@@ -159,11 +167,12 @@ def test_a_band_that_stays_over_threshold_sounds_its_gong_once():
     assert events == ["feedback_alpha_gong"]
 
 
-def test_switching_the_gongs_off_leaves_the_water_alone():
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_switching_the_gongs_off_leaves_the_water_alone(backend):
     x = np.concatenate([_tone(4, 6, 10), _tone(10, 12, 20, start=4)])
     out = {}
     for gongs in (True, False):
-        ev = _live(_short(delta_guard=False, artifact_guard=False, gongs=gongs))
+        ev = _live(_short(delta_guard=False, artifact_guard=False, gongs=gongs), backend)
         out[gongs] = _step(ev, x)
     assert sorted(out[True][1]) == ["feedback_alpha_gong", "feedback_theta_gong"]
     assert out[False][1] == []
@@ -178,8 +187,9 @@ def _jolt(start):
     return x
 
 
-def test_a_jolt_holds_the_water_where_it_was():
-    ev = _live(_short(delta_guard=False))
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_jolt_holds_the_water_where_it_was(backend):
+    ev = _live(_short(delta_guard=False), backend)
     _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
     steady, _ = _step(ev, _tone(4, theta_uv=7, alpha_uv=4, start=4))
     before = steady["output/feedback_ocean"][-1]
@@ -194,26 +204,34 @@ def test_a_jolt_holds_the_water_where_it_was():
     assert events == []
 
 
-def test_slow_activity_over_its_baseline_limit_mutes_the_water():
-    ev = _live(_short(artifact_guard=False))
-    _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
-    _step(ev, _tone(4, theta_uv=7, alpha_uv=4, start=4))
-    t = 8 + np.arange(6 * FS) / FS
-    slow = _tone(6, theta_uv=7, alpha_uv=4, start=8) + 60.0 * np.sin(2 * np.pi * 2.0 * t)
-    muted, events = _step(ev, slow)
-    assert (muted["output/feedback_ocean"][-FS:] == 0).all()
-    assert (muted["output/feedback_brook"][-FS:] == 0).all()
-    assert events == []
+def _slow(seconds, start):
+    """Theta and alpha as in the baseline, plus a large 2 Hz wave."""
+    t = start + np.arange(int(seconds * FS)) / FS
+    return _tone(seconds, theta_uv=7, alpha_uv=4, start=start) + 60.0 * np.sin(2 * np.pi * 2.0 * t)
 
 
-def test_with_both_guards_on_a_large_jolt_ends_in_silence():
-    """The burst's edges reach 1-4 Hz, so the sleep guard trips too, and a mute
-    outranks a hold. The header says so; this pins it."""
-    ev = _live(_short())
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_slow_activity_mutes_the_water_after_five_seconds_and_keeps_it_muted(backend):
+    ev = _live(_short(artifact_guard=False), backend)
     _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
     _step(ev, _tone(4, theta_uv=7, alpha_uv=4, start=4))
-    after, _ = _step(ev, _jolt(8))
-    assert (after["output/feedback_ocean"][FS:FS + FS // 2] == 0).all()
-    # And it comes back on its own once the slow level has settled.
-    later, _ = _step(ev, _tone(12, theta_uv=7, alpha_uv=4, start=10))
+    out, events = _step(ev, _slow(16, start=8))
+    ocean, brook = out["output/feedback_ocean"], out["output/feedback_brook"]
+    assert (ocean[: 4 * FS] > 0).all()            # still sounding inside the 5 s
+    assert (ocean[7 * FS:] == 0).all()            # then silent, without flicker
+    assert (brook[7 * FS:] == 0).all()
+    # It comes back on its own once the slow activity stops.
+    later, _ = _step(ev, _tone(6, theta_uv=7, alpha_uv=4, start=24))
     assert later["output/feedback_ocean"][-1] > FLOOR
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_with_both_guards_on_a_jolt_is_held_and_does_not_go_silent(backend):
+    """A jolt's edges reach 1-4 Hz. The sleep guard's 5 s minimum keeps that
+    from turning every movement into silence."""
+    ev = _live(_short(), backend)
+    _step(ev, _tone(4, theta_uv=6, alpha_uv=10))
+    _step(ev, _tone(4, theta_uv=7, alpha_uv=4, start=4))
+    out, _ = _step(ev, np.concatenate([_jolt(8), _tone(8, theta_uv=7, alpha_uv=4, start=10)]))
+    assert (out["output/feedback_ocean"] > 0).all()
+    assert np.ptp(out["output/feedback_ocean"][FS // 5:FS // 2]) == 0   # held during the jolt

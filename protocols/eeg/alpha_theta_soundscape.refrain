@@ -30,12 +30,12 @@
 //   - the 15% floor itself, so the water never drops out;
 //   - the seed percentile (55th, i.e. over threshold 45% of the baseline, the
 //     middle of the stated 30-60%) and its 110 s window;
-//   - how long a band must stay over threshold to sound a gong (1 s), the 2 s
+//   - how long a band must stay over threshold to sound a gong (3 s), the 2 s
 //     below threshold before the same gong can sound again, and the 8 s the
 //     host is asked to leave between two gongs of one kind;
 //   - the layer attack and release times;
-//   - both guard limits: movement at four times, and slow activity at twice,
-//     the person's own baseline median;
+//   - both guard limits: movement at five times, and slow activity at twice,
+//     the person's own baseline median, and the 5 s slow activity must last;
 //   - what the 1-4 Hz inhibit does (it mutes; the paper says only that it was
 //     "implemented to preclude" sleep);
 //   - the one-minute quiet close. The paper's slow fade-out is the host's job.
@@ -52,11 +52,31 @@
 // `lowbeta_up_alpha_down_volume` switches its chime. How loud a gong is
 // belongs to the host and its sound pack, not to this file.
 //
-// THE TWO GUARDS OVERLAP ON A LARGE MOVEMENT. The movement guard holds both
-// sounds where they were. But a big jolt's edges reach 1-4 Hz, so the sleep
-// guard trips as well, and a mute outranks a hold: the sound drops out for a
-// few seconds and comes back on its own. Only a movement too small or too
-// brief to lift the slow level is held without silence.
+// MEASURED ON REAL EEG (2026-12-07; not pinned by a test, the recordings are
+// not in this repository). Six people's eyes-closed rest at Pz from OpenNeuro
+// ds003478, about 82 s of feedback each after a 60 s baseline, 8.2 min in all,
+// everyone awake:
+//   - gongs played per minute, both kinds together, by `gong_hold`:
+//     1 s 5.5, 2 s 3.5, 3 s 1.9, 4 s 1.1, 5 s 0.5. Hence 3 s;
+//   - a stretch over threshold lasts 0.5-0.7 s at the median and 1.8-2.9 s at
+//     the 90th percentile, so a 3 s hold picks out the long ones;
+//   - the sleep guard as first written (2 s smoothing, no minimum time) was up
+//     1.6% of the time, 5.5% for one person. With 0.5 s smoothing and 5 s over
+//     the limit it never tripped. Nobody slept, so this says nothing about
+//     whether it catches sleep;
+//   - the whole trace peaked at 2.3 to 4.0 times its baseline median, so a
+//     limit at four times sat on the largest ordinary alpha bursts. Hence five;
+//   - time over threshold after seeding ran from 23% to 58%, except one
+//     person whose alpha fell after the baseline (12% and 19%). Held
+//     thresholds need the operator, as the paper's did.
+//
+// A MOVEMENT DOES NOT TRIP THE SLEEP GUARD. A jolt's edges reach 1-4 Hz, and
+// a mute outranks a hold, so a sleep guard with no minimum time would turn
+// every large movement into seconds of silence. Slow activity must stay over
+// its limit for 5 s (dips under half a second forgiven) before the mute. A
+// movement lifts the slow level for a second or two, so it is held and the
+// sound carries on. A disturbance that keeps the slow level up for 5 s is
+// treated as slow activity, whatever caused it.
 //
 // THE REWARD BLOCK IS FOR SCORING ONLY. `reward.event` is true while theta
 // has been over its threshold for a second; nothing sounds on it. The four
@@ -139,15 +159,16 @@ protocol "alpha_theta_soundscape" {
     formula = "theta_envelope" / "alpha_envelope"
   }
 
-  // Slow activity, for the sleep guard (Ros et al. 2009: 1-4 Hz). The longer
-  // smoothing keeps one slow wave from tripping it.
+  // Slow activity, for the sleep guard (Ros et al. 2009: 1-4 Hz). Short
+  // smoothing, so a movement's slow edge is gone again in a second or two;
+  // the guard's own 5 s minimum is what ignores a single slow wave.
   derive "delta_level" {
     from = "raw"
     pipeline = [
       bandpass(band: (1 Hz, 4 Hz), order: 4),
       hilbert(),
       magnitude(),
-      smooth(tau: 2 s),
+      smooth(tau: 500 ms),
     ]
   }
 
@@ -213,11 +234,12 @@ protocol "alpha_theta_soundscape" {
     live_tunable = true
   }
 
-  // Sleep guard. While slow activity is over the person's own baseline limit
-  // the sounds go quiet and no gong sounds. It does not adapt during the
-  // session, so it stays up for as long as the slow activity does.
+  // Sleep guard. Once slow activity has stayed over the person's own baseline
+  // limit for 5 s the sounds go quiet and no gong sounds. The limit does not
+  // adapt during the session, so the guard stays up for as long as the slow
+  // activity does.
   inhibit "delta" {
-    metric    = all_of([above("delta_level", "delta_t")])
+    metric    = hold_for(condition: above("delta_level", "delta_t"), duration: 5 s, tolerance: 500 ms)
     threshold = absolute(value: 0.5)
     action    = mute(release: 1 s)
   }
@@ -332,7 +354,7 @@ protocol "alpha_theta_soundscape" {
 
     // --- Advanced ---
     gong_hold = duration {
-      default      = 1 s
+      default      = 3 s
       range        = (0.5 s, 5 s)
       label        = "Time over threshold before a gong"
       live_tunable = true
@@ -394,7 +416,7 @@ protocol "alpha_theta_soundscape" {
       range        = (10 uV, 500 uV)
       label        = "Movement limit (seeded at baseline)"
       live_tunable = true
-      seed = percentile { from = "trace_level"; window = 110 s; scale = 4.0; target_pct = 50 }
+      seed = percentile { from = "trace_level"; window = 110 s; scale = 5.0; target_pct = 50 }
     }
   }
 
