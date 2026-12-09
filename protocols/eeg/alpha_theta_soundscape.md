@@ -247,7 +247,14 @@ this protocol.
 Moving a threshold by hand moves three things at once: when that gong sounds,
 where that sound's level curve sits, and, for theta, when the brook yields.
 
-There is no autopilot. The paper's thresholds were set and moved by a person.
+**Autopilot** is offered and is off unless the operator turns it on for the
+session. It applies the paper's rule to the theta threshold only: when theta
+has been over its threshold for more than 65% or less than 30% of two clean
+minutes, it moves the threshold 10% (up when too easy, down when too hard),
+then waits at least two minutes before the next move. With autopilot off the
+same change is shown as a suggestion. The 30-65% range is the paper's [1, 2];
+the step size and the timing are our own starting points and have not been
+tested in sessions. The alpha threshold is never moved automatically.
 
 ## Practitioner notes
 

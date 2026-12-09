@@ -62,8 +62,15 @@
 // THRESHOLDS ARE HELD, NOT ADAPTIVE. The paper's experimenter set them from
 // the baseline and moved them by hand. So `alpha_threshold_uv` and
 // `theta_threshold_uv` are seeded once at the end of the baseline and then
-// stay where they are until the operator moves them. Nothing here moves them
-// automatically, and there is no `autopilot { }` block.
+// stay where they are until someone moves them.
+//
+// AUTOPILOT IS OFFERED, OFF UNLESS THE OPERATOR TURNS IT ON. The paper told
+// the experimenter to keep each band over its threshold 30-65% of the time.
+// The `autopilot { }` block applies that rule to the theta threshold, the one
+// that decides which sound plays: with autopilot off it only suggests, with
+// it on it moves the threshold 10% at a time. The band is the paper's; the
+// step and the timing are ours and untested. The alpha threshold has no
+// policy and stays the operator's.
 //
 // GONGS CAN BE SWITCHED OFF (`gongs`, on by default as published). An event
 // output cannot be switched by a control directly, so each gong's condition
@@ -372,6 +379,14 @@ protocol "alpha_theta_soundscape" {
       label        = "Theta threshold"
       live_tunable = true
       seed = percentile { from = "theta_envelope"; window = 110 s; target_pct = 55 }
+      autopilot = proportional_step {
+        fixes     = "theta"
+        step      = 10%
+        higher_is = "harder"
+        apply     = "auto"
+        round_to  = 0.1 uV
+        say       = "Theta threshold"
+      }
     }
 
     gongs = boolean {
@@ -452,6 +467,22 @@ protocol "alpha_theta_soundscape" {
   // baseline that seeds the thresholds, then feedback. Not the library's
   // two-block deep session; the papers ran no rest. No closing muted phase
   // (see the header: it would cut the sound instead of fading it).
+  // Keeps the ocean on for a useful share of the time. See the header.
+  autopilot {
+    evidence      = "exploratory"
+    citation      = [
+      "Egner & Gruzelier 2004: thresholds adjusted by the experimenter to keep each band supra-threshold 30-65% of the time",
+      "Peak Mind practice team 2026: 10% steps, two clean minutes of watching, two minutes between moves. Untested starting points.",
+    ]
+    rationale     = "A threshold the person is over nearly all the time leaves the ocean on constantly and tells them nothing. Hold the paper's 30-65% with small steps a 15-minute session has time for."
+    reward_target = (30%, 65%)
+    phases        = ["training"]
+    watch         = 2 min
+    between_moves = 2 min
+    delta    = guard { max = 15%; say = "Slow activity keeps muting the sound; the person may be drifting toward sleep." }
+    artifact = guard { max = 15%; say = "Movement keeps holding the sound; check posture and the electrode." }
+  }
+
   session {
     phases = [
       phase { name = "baseline"; duration = 2 min;     output_muted = true },

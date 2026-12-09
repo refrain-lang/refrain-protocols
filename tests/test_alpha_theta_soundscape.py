@@ -87,7 +87,7 @@ def test_it_is_the_published_design_at_its_defaults():
     montage = (obj.get("inputs") or obj["input"])["raw"]["montage"]
     assert {a["name"]: a["value"]["value"] for a in montage["args"]}["active"] == "Pz"
     assert set(ir.inhibits) == {"delta", "artifact"}
-    assert ir.autopilot is None
+    assert ir.autopilot is not None
     phases = obj["session"]["phases"]
     assert [(p["name"], p["duration_ms"], bool(p.get("output_muted"))) for p in phases] == [
         ("baseline", 120_000.0, True),
@@ -266,3 +266,30 @@ def test_exactly_one_of_the_two_sounds_is_up_at_any_moment(backend):
     assert (brook > 0).any() and (ocean > 0).any()
     assert brook[brook > 0].min() >= FLOOR - 1e-9
     assert ocean[ocean > 0].min() >= FLOOR + 0.85 * 0.5 - 1e-6
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("theta_uv,direction,moved_to", [
+    (9.0, "harder", 6.6),   # over the threshold all the time: raise it 10%
+    (3.0, "easier", 5.4),   # never over it: lower it 10%
+])
+def test_autopilot_keeps_theta_over_its_threshold_30_to_65_percent(theta_uv, direction, moved_to, backend):
+    policy = _live(_ir(), backend).autopilot_policy()
+    assert policy["reward_target"] == [0.3, 0.65]
+    assert list(policy["controls"]) == ["theta_threshold_uv"]  # the alpha threshold is the operator's
+
+    ev = _live(_short(delta_guard=False, artifact_guard=False), backend)
+    _step(ev, _tone(5, theta_uv=6, alpha_uv=10))
+    # Nothing is proposed before two clean minutes of training.
+    _step(ev, _tone(60, theta_uv=theta_uv, alpha_uv=10, start=5))
+    assert ev.advice()["state"] == "collecting"
+    _step(ev, _tone(90, theta_uv=theta_uv, alpha_uv=10, start=65))
+    advice = ev.advice()
+    assert advice["state"] == "adjust"
+    control = advice["control"]
+    assert (control["name"], control["direction"]) == ("theta_threshold_uv", direction)
+    assert control["proposed"] == pytest.approx(moved_to)
+    assert control["auto_allowed"] is True
+    ev.apply_advice(advice["id"], by="autopilot")
+    _step(ev, _tone(1, theta_uv=theta_uv, alpha_uv=10, start=155))
+    assert ev.last_taps()["threshold/theta_t"] == pytest.approx(moved_to)
