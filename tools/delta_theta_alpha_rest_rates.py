@@ -14,7 +14,11 @@ Per subject, over the feedback period only:
 - share of time each sound is the current one;
 - the three guards: on-time, and for the drift guard how often it trips and
   how long the sound is held once its 3 s release is counted;
-- gongs per minute, after the host's 8 s spacing per kind.
+- gongs per minute, after the host's 8 s spacing per kind;
+- what the autopilot advisor says at the end of the block. The blocks hold
+  82 s of feedback and the protocol watches for two clean minutes, so for
+  this one field the watch is shortened to 60 s: it shows which way the
+  first move would go, not when a session would see it.
 
 Pooled: gongs per minute for each `gong_hold`; the ceiling at 2, 2.5 and 3
 times the baseline median; the drift limit at 3, 4 and 5 times.
@@ -62,6 +66,8 @@ DRIFTS = ("3.0", "4.0", "5.0")
 DRIFT_RELEASE_S = 3.0
 CEILING_SEED = 'from = "delta_envelope"; window = 110 s; scale = 2.5;'
 DRIFT_SEED = 'from = "drift_level"; window = 110 s; scale = 4.0;'
+WATCH = "watch         = 2 min"
+ADVICE_WATCH_S = 60
 STREAMS = ("alpha_envelope", "theta_envelope", "delta_envelope",
            "output/feedback_brook", "output/feedback_ocean", "output/feedback_deep")
 GUARDS = ("inhibit/delta_high", "inhibit/artifact", "inhibit/drift")
@@ -74,6 +80,7 @@ def compiled(ceiling: str = "2.5", drift: str = "4.0"):
         (CEILING_SEED, CEILING_SEED.replace("2.5", ceiling)),
         (DRIFT_SEED, DRIFT_SEED.replace("4.0", drift)),
         (f"hold(release: {DRIFT_RELEASE_S:g} s)", f"hold(release: {DRIFT_RELEASE_S:g} s)"),   # must match
+        (WATCH, f"watch         = {ADVICE_WATCH_S} s"),
         ("duration = 2 min;     output_muted = true", f"duration = {BASELINE_S} s;     output_muted = true"),
         ("window = 110 s", f"window = {BASELINE_S - 5} s"),
     ):
@@ -105,7 +112,20 @@ def replay(ir, x: np.ndarray, gong_hold_s: float | None = None):
     taps = ev.last_taps()
     lines = {k: float(taps[f"threshold/{k}_t"]) for k in ("alpha", "theta", "delta", "delta_ceiling")}
     return ({k: np.concatenate(v) for k, v in streams.items()}, {k: np.array(v) for k, v in guards.items()},
-            gongs, lines, ev.seed_report())
+            gongs, lines, ev.seed_report(), ev.advice())
+
+
+def said(advice: dict) -> dict:
+    """The advisor's verdict, cut down to what it would do."""
+    out = {"state": advice["state"], "reason": advice["reason"]}
+    evidence = advice.get("evidence") or {}
+    if evidence.get("reward_rate") is not None:
+        out["reward_pct"] = round(100 * evidence["reward_rate"], 1)
+    if advice.get("limiter"):
+        out["limiter"] = advice["limiter"]["check"]
+    if advice.get("control"):
+        out["move"] = f'{advice["control"]["name"]} {advice["control"]["direction"]}'
+    return out
 
 
 def pct(mask) -> float:
@@ -124,7 +144,7 @@ def held(tap: np.ndarray, release_s: float) -> np.ndarray:
 
 
 def measure(ir, x: np.ndarray) -> dict:
-    s, guards, gongs, lines, seeds = replay(ir, x)
+    s, guards, gongs, lines, seeds, advice = replay(ir, x)
     b = BASELINE_S * FS
     fb, fbg = slice(b, None), slice(BASELINE_S * FS // CHUNK, None)
     minutes = (len(s["alpha_envelope"]) - b) / FS / 60
@@ -155,6 +175,7 @@ def measure(ir, x: np.ndarray) -> dict:
         "drift_trips_per_min": round(trips / minutes, 1),
         "drift_held_pct": pct(held(drift, DRIFT_RELEASE_S)),
         "gongs": {k: rest.spaced(v) for k, v in gongs.items()},
+        f"advice_with_{ADVICE_WATCH_S}s_watch": said(advice),
     }
 
 

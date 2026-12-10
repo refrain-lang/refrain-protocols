@@ -48,27 +48,42 @@ What has been checked in this implementation:
 | Delta over its ceiling, by ceiling as a multiple of the baseline median | 2: 1–16%, one person muted · **2.5: 0–7%, nobody muted** · 3: 0–4% |
 | Drift guard, by limit as a multiple of the baseline median: trips a minute, share of time held | 3: 1.5–5.1, 12–32% · **4: 0–2.2, 0–12%** · 5: 0–0.7, 0–6% |
 | Movement guard up at rest | Never |
+| Autopilot's verdict at the end of each block, with its watch cut from two minutes to 60 s to fit | "On track" for all six (the stack held 5–14% of the last clean minute). Run once by hand with a 20–50% target, not by the tool, it lowered a threshold for all six |
 
 Noise with no rhythm in it at all (four 15-minute runs, `--noise` on the
 same tool) gave all three together 8–12% of the time and 0.6 to 1.9 gongs a
 minute. **At rest this protocol is at chance**, as any protocol whose lines
 are percentiles of the person's own baseline is.
 
+- **Playback through Coherence Recorder's renderer, offline** (2026-12-10,
+  run against the Recorder, not by this repository's tests). The protocol
+  file was stepped by the Refrain engine on authored tones, and every engine
+  event was dispatched to the Recorder's `AudioRenderer` (branch
+  `feat/alpha-theta-soundscape-sounds`, commit `d135897c`) loaded with the
+  `delta_theta_alpha_soundscape_v1` sound folder through the resolver a live
+  start uses, `resolve_texture_manifest(ir, folder)`. Through the stages
+  brook, ocean, deep, ocean (delta over its ceiling), deep, brook, the last
+  second of sound out of the renderer was that stage's own file and nothing
+  else: a normalised match of 1.000 against that file and under 0.06 against
+  the other two. The high gong played twice and the low gong once. The
+  result was the same on the Python and the Rust engine.
+
 What has not been checked:
 
-- A session, of any length, on anyone.
+- A session, of any length, on anyone: not a live session in the running
+  app, not through a real audio device, not with a person.
 - **Sleep.** Nobody in the recordings slept. The measurements show how often
   awake people cross the ceiling. They do not show that it catches sleep.
 - **Whether the drift guard's trips are eye movements.** On authored bumps it
   behaves as described below. On the recordings it tripped up to twice a
   minute, and what tripped it was not examined.
-- The level curve, the floor, the layer attack and release, and the 20–50%
-  autopilot target.
+- The level curve, the floor, the layer attack and release, and the
+  autopilot's 5–25% target and 20-point balance margin.
 - The behavioural fuzz gate. It skips this file, as it skips the alpha/theta
   one, because it cannot yet represent a threshold whose value is a control.
-- Playback in a host. The outputs were checked against how Coherence
-  Recorder's mixer reads a feedback declaration (see Feedback), but no
-  session has been run in it, and no sound pack ships for it.
+- What a guard sounds like. The Feedback section says what the Recorder's
+  source and its own tests say a person hears during a hold and during the
+  mute. The offline playback check did not cover a guard.
 
 ## Purpose
 
@@ -220,7 +235,10 @@ can sound then, until the mute below.
 | Movement (`artifact`) | `trace_level` is over five times its baseline median | Holds the sounds where they were; no gong; 0.5 s release |
 | Slow drift (`drift`) | `drift_level` is over four times its baseline median | Holds the sounds where they were; no gong; 3 s release |
 
-All three limits are measured from the baseline and do not adapt.
+All three limits are measured from the baseline and do not adapt. The table
+says what the protocol's outputs do. What a person hears during each guard
+is the host's doing: in Coherence Recorder a hold cannot be heard and the
+mute is a faint brook (see Feedback).
 
 Delta at or over its ceiling leaves the window at once: the ocean becomes
 the sound. The mute follows only if it stays there for five seconds, so that
@@ -288,32 +306,42 @@ there is no `audio_gain` or `audio_chime` fallback.
 
 ### In Coherence Recorder today
 
-Read from the Recorder's source on 2026-12-10, with the alpha/theta guide's
-notes; none of it has been run with this protocol.
+Read from the Recorder's source and tests on 2026-12-10 (branch
+`feat/alpha-theta-soundscape-sounds`, commit `d135897c`). The stages and
+gongs were also played through its renderer offline (see Status); the rest
+has not been run with this protocol.
 
 - **Its mixer has one active layer.** Of the layers above zero it plays the
   one with the highest priority, for any number of layers. That is why
   exactly one output is above zero here.
-- **It needs a folder of sounds.** No pack is bundled, so "Folder of sounds"
-  must name a folder holding `brook.wav`, `ocean.wav` and `deep.wav` (the
-  three the same length, in the format the alpha/theta guide lists) and
-  `gong_high.wav` and `gong_low.wav`.
-- **Any guard is a quiet brook, not silence and not a freeze.** While a
-  guard is up, hold or mute, the Recorder fades to its first layer at a
-  tenth of its level. At the default limit the drift guard held the sound
-  for up to 12% of the time on the resting recordings (its trips plus its
-  3 s release).
+- **It needs a folder of sounds.** The protocol names no bundled pack, so
+  "Folder of sounds" must name a folder holding `brook.wav`, `ocean.wav` and
+  `deep.wav` (the three the same length, in the format the alpha/theta guide
+  lists) and `gong_high.wav` and `gong_low.wav`. That Recorder branch carries
+  such a folder, `delta_theta_alpha_soundscape_v1`.
+- **What the person hears during a guard:**
+
+  | Guard | What is heard |
+  | --- | --- |
+  | Movement hold, drift hold | The sound stays as it was, at the level it had, through the guard and its release. Nothing audible marks it, and no gong sounds |
+  | Delta-high mute | The sound drops to the brook at a tenth of its level until delta is back under its ceiling. It is not silence |
+  | Baseline stage | Silence |
+
+  A hold is therefore inaudible. At the default limit the drift guard held
+  the sound for up to 12% of the time on the resting recordings (its trips
+  plus its 3 s release): for that share of the session what is heard is
+  what the bands were doing when the hold began.
 - **A new gong cuts off one that is still ringing**, and both gongs share
   one level, as for the alpha/theta protocol.
 - **Load the file with "Open protocol file…"** until the Recorder's pin on
   this library moves to a release that contains it, and choose "Continuous
   texture".
-- **It needs a Recorder running Refrain 0.31 or later.** Under Refrain
-  0.29.0 this file does not compile, and neither does
-  `alpha_theta_soundscape`: both stop at the same construct, an on/off
-  switch written as a `boolean` control. With that one construct rewritten
-  the old way, both compile and step under 0.29.0, so this file adds nothing
-  that the alpha/theta file does not already need.
+- **It needs a Recorder on Refrain 0.31 or later**, which is what the
+  Recorder pins. Under Refrain 0.29.0 this file does not compile, and
+  neither does `alpha_theta_soundscape`: both stop at the same construct, an
+  on/off switch written as a `boolean` control. With that one construct
+  rewritten the old way, both compile and step under 0.29.0, so this file
+  adds nothing that the alpha/theta file does not already need.
 
 ## Controls
 
@@ -347,34 +375,61 @@ off the same changes are shown as suggestions.
 | | |
 | --- | --- |
 | Judges | `reward.event`: all three together, as a share of clean training time |
-| Target | 20–50% |
+| Target | 5–25% |
 | May move | `alpha_threshold_uv`, `theta_threshold_uv`, `delta_threshold_uv`, each 10% at a time, automatically |
 | Never moves | `delta_ceiling_uv`, the guard limits, the band centres |
 | Watches | the Training stage; two clean minutes before any judgement; two minutes between moves |
-| When the stack is too rare | lowers the threshold of the band furthest below where its seed put it |
-| When the stack is too easy | raises the alpha threshold first, then theta, then delta |
+| Under 5%: the full stack almost never happens | eases the limiter: lowers the threshold of the band furthest below the rate its seed was drawn for (45%) |
+| Over 25%: the stack is too easy | raises the alpha threshold first, then theta, then delta |
+| Inside 5–25%, one band over its own line more than 65% of the time | raises that band's threshold one step (`balance_margin = 20%`) |
+| Inside 5–25% otherwise | holds: "On track" |
 | When the ceiling is the limiter | says so and holds: "Delta is over its ceiling too much of the time for the stack to hold. The person may be drowsy, or the ceiling may be set too low; it is not moved automatically." |
 | Guards | holds, with a message, when the delta-high mute, the movement hold or the drift hold is up more than 15% of training time |
 | Provenance | Exploratory. Peak Mind practice team 2026; untested starting points, not taken from any study |
 
-**The target is our own untested starting point.** The alpha/theta file
-keeps one band over its threshold 30–65% of the time. That does not carry
-over: three bands each over their line about half the time are together far
-less often.
+**Where the 5–25% comes from.** It was chosen to contain where
+baseline-seeded lines start. On the six resting recordings all three held
+together 5–11% of the time (8–12% on noise), and the advisor's verdict at
+the end of every block was "On track". It is an untested starting point.
+The alpha/theta file keeps one band over its threshold 30–65% of the time;
+that does not carry over, because three bands each over their line about
+half the time are together far less often. Three unrelated bands at 37%
+each are together 5% of the time, and at 63% each, 25%.
 
-**It is also well above where the seeded lines start.** On the resting
-recordings all three held together 5–11% of the time. So with autopilot on,
-expect its first moves to lower thresholds, two minutes apart, for several
-minutes of a fifteen-minute session. With autopilot off, expect the advisor
-to say the stack is too rare unless the person changes. This is a known
-tension between two things the design asks for (seeds at the 55th
-percentile, and a 20–50% target), and it has not been resolved by testing.
+**Why not higher.** A range that starts above the seeded lines makes the
+advisor lower every line from the first minute, until the ocean is on
+nearly all the time and tells the person nothing. With a 20–50% target that
+is what it proposed for all six recordings.
+
+**What each end means in practice.** Under 5% the full stack almost never
+happens, so the limiter is eased: a threshold is lowered. Over 25% the stack
+is too easy, so a threshold is raised.
+
+**The balance margin, and what it does not do.** Inside the range, a band
+that is over its own line more than 65% of the time is raised one step: 20
+points over the 45% its seed was drawn for, which is also the top of the
+alpha/theta file's range for one band. On authored signals:
+
+- theta alone far over its line, the stack on target: theta is raised, two
+  minutes apart, until it is back near 65%. Alpha is not touched;
+- alpha and theta both over their lines about 70% of the time, so the stack
+  starts too easy: alpha is raised three times, the stack comes back into
+  range, and then theta is raised twice. Without the margin all the moves
+  were alpha's and theta stayed over its line 72% of the time;
+- the three bands as in the baseline, or all three up together to 60%:
+  nothing moves.
+
+It does not change which threshold is raised while the stack is over 25%.
+That is still alpha. A session that starts far too easy spends its moves on
+alpha before the others get a turn: with alpha and theta both over their
+lines about 90% of the time, nine moves and 18 minutes, which is longer
+than the default session. The delta ceiling has no line of this kind and is
+never rebalanced.
 
 **Why there is a tightening order.** Without one the advisor tightens the
 check that passes most often. Here that is the ceiling check, which has no
 knob. Alpha goes first because asking for more of the fastest band carries
-the least risk of rewarding drowsiness. The cost is that one threshold takes
-all the tightening until it reaches its limit.
+the least risk of rewarding drowsiness.
 
 **Why "delta in its window" is two checks.** Autopilot may only move a knob
 automatically when a check compares its signal directly against that knob.
@@ -395,8 +450,9 @@ also let the advisor say which side of the window is the limiter.
   more.
 - **Expect the feedback to lag.** The deep sound and the low gong answer to
   what delta was doing two to three seconds earlier.
-- **A quiet stretch has three possible causes**: the Baseline stage, the
-  delta-high mute, or a failed baseline.
+- **A silent stretch is the Baseline stage or a failed baseline. A stretch
+  with only a faint brook is the delta-high mute.** A hold cannot be heard
+  at all (see Feedback), so watch the guard readouts.
 - **Gongs at rest mean nothing.** Noise produces one or two a minute. Only
   a change against the person's own baseline rate is information.
 - The person should be reclined, eyes closed, wearing headphones, with the
@@ -438,7 +494,7 @@ state or an effect on the person.
 | Movement guard | `alpha_theta_soundscape` | — | Unchanged |
 | Drift guard | The eye-guard detector of `theta_down`, on 0.5–1.5 Hz | Nothing for this band or this use | Limit at four times the baseline median, from the measured rates; 3 s release, from authored signals |
 | Autopilot step and timing | `alpha_theta_soundscape` (its own, untested) | Nothing | Unchanged |
-| Autopilot target 20–50% and tightening order | Ours | Nothing | Untested |
+| Autopilot target 5–25%, balance margin of 20 points, and tightening order | Ours | Nothing. The range was chosen to contain where seeded lines started on six resting recordings (5–11%) | Untested |
 
 ## Evidence limits
 

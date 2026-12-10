@@ -41,7 +41,8 @@
 //     a stage must hold before its gong;
 //   - the slow-drift guard (0.5-1.5 Hz, four times its baseline median, a
 //     3 s release);
-//   - the reward (all three at once) and the autopilot's 20-50% target.
+//   - the reward (all three at once), the autopilot's 5-25% target and its
+//     20-point balance margin.
 //
 // WHERE THE DOUBLING COMES FROM. Klimesch proposed that the centre
 // frequencies of the EEG rhythms form a doubling series, with 2.5, 5 and 10
@@ -143,6 +144,13 @@
 // that threshold for about three seconds. None of the three limits adapts
 // during the session.
 //
+// WHAT THE PERSON HEARS DURING A GUARD, in Coherence Recorder (its branch
+// feat/alpha-theta-soundscape-sounds, read 2026-12-10). During a hold, the
+// movement guard or the drift guard, the sound stays as it was, through the
+// guard and its release: nothing audible marks it. During the delta mute
+// the sound drops to the brook at a tenth of its level. It does not go
+// silent; only the baseline does.
+//
 // MEASURED ON REAL EEG (2026-12-10). The six people and the method of the
 // alpha/theta file's measurement: eyes-closed rest at Pz from OpenNeuro
 // ds003478, about 82 s of feedback each after a 60 s baseline, 8.2 min in
@@ -168,7 +176,11 @@
 //     5, 0-0.7 times and 0-6%. Hence 4, which still holds the sound a tenth
 //     of the time for two of the six. Whether those trips are eye movements
 //     was not checked;
-//   - the movement guard never tripped.
+//   - the movement guard never tripped;
+//   - the autopilot advisor, with its watch cut from two minutes to 60 s so
+//     that an 82 s block reaches a verdict: on track for all six, the stack
+//     holding 5-14% of the last clean minute. Run once by hand with a 20-50%
+//     target, it lowered a threshold for all six.
 //
 // THE REWARD BLOCK IS FOR SCORING ONLY. `reward.event` is true while alpha
 // and theta are over their thresholds and delta is in its window, for a
@@ -182,18 +194,35 @@
 // AUTOPILOT IS OFFERED, OFF UNLESS THE OPERATOR TURNS IT ON. Each of the
 // three thresholds has a policy that fixes its own check, 10% at a time, with
 // two clean minutes of watching and two minutes between moves, as in the
-// alpha/theta file. The target is all three together 20-50% of clean time.
-// That is our own untested starting point: three bands each over their line
-// about half the time are together far less often, so the alpha/theta file's
-// 30-65% for one band does not carry over. It is also well above where the
-// seeded lines start (5-11% at rest, above), so expect autopilot's first
-// moves to lower thresholds, and expect a session with autopilot off to sit
-// under the target unless the person changes. When the stack is too easy the
-// alpha threshold is raised first, then theta, then delta (`tighten_first`):
-// asking for more of the fastest band carries the least risk of rewarding
-// drowsiness. An order is needed at all because the check that passes most
-// often is the ceiling, which has no knob to tighten. When the ceiling is the
-// limiter the advisor says so and holds.
+// alpha/theta file. The target is all three together 5-25% of clean time.
+//   - WHERE THE RANGE COMES FROM. It was chosen to contain where
+//     baseline-seeded lines start: 5-11% on the six resting recordings above
+//     (8-12% on noise). The alpha/theta file's 30-65% is for one band and
+//     does not carry over: three bands each over their line about half the
+//     time are together far less often. It is an untested starting point.
+//   - UNDER 5% the full stack almost never happens, so the advisor eases the
+//     limiter: it lowers the threshold of the band furthest below the rate
+//     its seed was drawn for. A range that started above the seeded lines
+//     would have had it lower every line from the first minute, until the
+//     ocean was on nearly all the time and told the person nothing.
+//   - OVER 25% the stack is too easy and a threshold is raised: alpha first,
+//     then theta, then delta (`tighten_first`), because asking for more of
+//     the fastest band carries the least risk of rewarding drowsiness. An
+//     order is needed at all because the check that passes most often is the
+//     ceiling, which has no knob to tighten.
+//   - INSIDE THE RANGE (`balance_margin = 20%`), a band over its own line
+//     more than 65% of the time is raised one step even though the stack is
+//     on target: 20 points over the 45% its seed was drawn for, and the top
+//     of the alpha/theta file's range for one band. Without it every raise
+//     went to alpha, and a band could sit over its line nearly all the time
+//     while the stack stayed in range. It does not change which threshold
+//     is raised while the stack is over 25%: that is still alpha, so a
+//     session that starts far too easy spends its moves on alpha before the
+//     others get a turn (on authored signals, nine moves and 18 minutes
+//     when alpha and theta both started over their lines about 90% of the
+//     time).
+//   - WHEN THE CEILING IS THE LIMITER the advisor says so and holds. The
+//     ceiling is never moved automatically.
 //
 // Amp-portable: reads amp.reference.
 
@@ -632,10 +661,11 @@ protocol "delta_theta_alpha_soundscape" {
   autopilot {
     evidence      = "exploratory"
     citation      = [
-      "Peak Mind practice team 2026: the 20-50% target for all three bands together, the tightening order, 10% steps, two clean minutes of watching and two minutes between moves. Untested starting points, not taken from any study.",
+      "Peak Mind practice team 2026: the 5-25% target for all three bands together (chosen to contain where baseline-seeded lines started on six resting recordings, 5-11%), the 20-point balance margin, the tightening order, 10% steps, two clean minutes of watching and two minutes between moves. Untested starting points, not taken from any study.",
     ]
-    rationale     = "Three thresholds each passed about half the time are passed together far less often, so a single-band target would drive all three to their floors. Aim for the full stack 20-50% of clean time, in small steps a 15-minute session has time for."
-    reward_target = (20%, 50%)
+    rationale     = "Lines seeded at the 55th percentile put all three bands together 5-11% of the time at rest, so the target starts where they do: a higher one would lower every line from the first minute. Under 5% the full stack almost never happens and the limiter is eased; over 25% it is too easy and a threshold is raised; in between, a band over its own line more than 65% of the time is raised so that no single threshold carries the session."
+    reward_target = (5%, 25%)
+    balance_margin = 20%
     phases        = ["training"]
     watch         = 2 min
     between_moves = 2 min

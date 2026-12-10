@@ -534,7 +534,10 @@ def test_a_smaller_shift_of_gaze_gets_past_the_drift_guard(backend):
 def test_autopilot_is_offered_for_the_three_thresholds_and_never_for_the_ceiling():
     ir = _ir()
     policy = _live(ir).autopilot_policy()
-    assert policy["reward_target"] == [0.2, 0.5]
+    # Chosen to contain where baseline-seeded lines start (5-11% at rest).
+    assert policy["reward_target"] == [0.05, 0.25]
+    # In range, a band over its own line more than 45% + 20 points is raised.
+    assert policy["balance_margin"] == 0.2
     assert (policy["watch_s"], policy["between_moves_s"]) == (120.0, 120.0)
     assert set(policy["controls"]) == {"alpha_threshold_uv", "theta_threshold_uv", "delta_threshold_uv"}
     for control, check in (("alpha_threshold_uv", "alpha"), ("theta_threshold_uv", "theta"),
@@ -613,3 +616,86 @@ def test_autopilot_holds_with_a_message_while_the_delta_mute_keeps_tripping(back
     assert (advice["state"], advice["reason"]) == ("hold", "guard")
     assert advice["message"].startswith("Delta keeps staying over its ceiling")
     assert advice["control"] is None
+
+
+# --- Autopilot on signals whose pass rates are graded, not all-or-nothing ---
+# Each band's amplitude swells and fades on its own slow cycle, so a band is
+# over a line for a share of the time that moves smoothly with the line.
+
+def _wobble(seconds, start, gain=(1.0, 1.0, 1.0)):
+    t = start + np.arange(int(seconds * FS)) / FS
+    x = 0.0
+    for uv, hz, period, g in zip((10.0, 6.0, 4.0), (10.0, 5.0, 2.5), (9.0, 13.0, 17.0), gain):
+        x = x + g * uv * (1 + 0.6 * np.sin(2 * np.pi * t / period)) * np.sin(2 * np.pi * hz * t)
+    return x
+
+
+def _autopilot_run(backend, gain, minutes, balance=True):
+    """A one-minute baseline of the wobble, then training at `gain` with every
+    proposal applied as autopilot would. Returns the moves and the last advice."""
+    source = PROTOCOL.read_text()
+    for old, new in (
+        ("duration = 2 min;     output_muted = true", "duration = 60 s;     output_muted = true"),
+        ("window = 110 s", "window = 55 s"),
+        ("    balance_margin = 20%\n", "    balance_margin = 20%\n" if balance else ""),
+    ):
+        assert old in source, old
+        source = source.replace(old, new)
+    # A 30-minute block, so a run can outlast several two-minute waits.
+    ev = _live(resolve(parse(source), amp=AMP, settings={**NO_GUARDS, "block_len": 1800}), backend)
+    _step(ev, _wobble(61, 0))
+    assert all(r["status"] == "seeded" for r in ev.seed_report().values())
+    moves, advice = [], None
+    for k in range(minutes * 6):
+        _step(ev, _wobble(10, 61 + 10 * k, gain))
+        advice = ev.advice()
+        if advice["state"] == "adjust":
+            assert advice["control"]["auto_allowed"] is True
+            moves.append((advice["reason"], advice["control"]["name"], advice["control"]["direction"]))
+            ev.apply_advice(advice["id"], by="autopilot")
+    return moves, advice
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_autopilot_leaves_baseline_seeded_lines_alone(backend):
+    """Training that looks like the baseline: the stack holds inside 5-25%, and nothing moves."""
+    moves, advice = _autopilot_run(backend, (1.0, 1.0, 1.0), minutes=6)
+    assert moves == []
+    assert (advice["state"], advice["reason"]) == ("hold", "on_track")
+    assert 0.05 <= advice["evidence"]["reward_rate"] <= 0.25
+    # Each band is near the 45% its line was drawn for.
+    for band in ("alpha", "theta", "delta"):
+        assert advice["evidence"]["checks"][band] == pytest.approx(0.45, abs=0.08)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_one_band_over_its_line_most_of_the_time_is_raised_while_the_stack_is_on_target(backend):
+    """Theta alone far over its line: the stack stays in range, and theta, not alpha, is tightened."""
+    moves, _ = _autopilot_run(backend, (1.0, 2.5, 1.0), minutes=5)
+    assert moves[0] == ("rebalance", "theta_threshold_uv", "harder")
+    assert {name for _, name, _ in moves} == {"theta_threshold_uv"}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_successive_harder_moves_do_not_all_land_on_alpha(backend):
+    """Alpha and theta both well over their lines, so the stack starts too easy.
+
+    Over 25% the tightening order raises alpha. Once the stack is back in
+    range the balance margin raises theta, which is still over its line about
+    70% of the time. Without the margin every move is alpha's and theta is
+    left there.
+    """
+    gain = (1.8, 1.8, 1.3)
+    moves, advice = _autopilot_run(backend, gain, minutes=13)
+    assert all(direction == "harder" for _, _, direction in moves)
+    assert moves[0] == ("too_easy", "alpha_threshold_uv", "harder")
+    assert ("rebalance", "theta_threshold_uv", "harder") in moves
+    # Alpha's moves all come first, while the stack is over 25%.
+    names = [name for _, name, _ in moves]
+    assert names == sorted(names, key=lambda n: n != "alpha_threshold_uv")
+    assert (advice["state"], advice["reason"]) == ("hold", "on_track")
+    assert advice["evidence"]["checks"]["theta"] <= 0.66
+
+    without, advice = _autopilot_run(backend, gain, minutes=13, balance=False)
+    assert without and {name for _, name, _ in without} == {"alpha_threshold_uv"}
+    assert advice["evidence"]["checks"]["theta"] > 0.66

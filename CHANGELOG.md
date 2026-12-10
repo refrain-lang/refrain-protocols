@@ -27,9 +27,13 @@
     starts counting; the operator moves it and autopilot never does;
   - `drift_guard` is a new run-time switch (default on): a hold on 0.5-1.5 Hz
     activity, for slow eye movement and electrode drift;
-  - autopilot is offered for the three thresholds (10% steps, target 20-50%
-    for all three together, exploratory). The seeded lines start well under
-    that target, so its first moves lower thresholds;
+  - autopilot is offered for the three thresholds (10% steps, exploratory).
+    Its target is all three together 5-25% of clean time, chosen to contain
+    where baseline-seeded lines start (5-11% on six resting recordings), so
+    it does not begin by lowering every line. Inside the range
+    `balance_margin = 20%` raises a band that is over its own line more than
+    65% of the time; over the range the alpha threshold is still raised
+    first;
   - it needs refrain 0.31, as `alpha_theta_soundscape` does.
   Three defaults were set from the same six resting recordings as the
   alpha/theta file (`tools/delta_theta_alpha_rest_rates.py` reproduces them,
