@@ -12,8 +12,9 @@ Per subject, over the feedback period only:
   delta is in its window, and all three hold together (with what three
   unrelated bands at the same rates would give);
 - share of time each sound is the current one;
-- the three guards: on-time, and for the drift guard how often it trips and
-  how long the sound is held once its 3 s release is counted;
+- the guards: on-time. The drift guard ships switched off, so the per-subject
+  rows show it at zero; the pooled drift rows switch it on to measure how often
+  it trips and how long the sound is held once its 3 s release is counted;
 - gongs per minute, after the host's 8 s spacing per kind;
 - what the autopilot advisor says at the end of the block. The blocks hold
   82 s of feedback and the protocol watches for two clean minutes, so for
@@ -74,7 +75,8 @@ GUARDS = ("inhibit/delta_high", "inhibit/artifact", "inhibit/drift")
 GONGS = ("feedback_pair_gong", "feedback_stack_gong")
 
 
-def compiled(ceiling: str = "2.5", drift: str = "4.0"):
+def compiled(ceiling: str = "2.5", drift: str = "4.0", drift_guard: bool = False):
+    """The protocol as shipped (drift guard off) unless `drift_guard` switches it on."""
     source = PROTO.read_text()
     for old, new in (
         (CEILING_SEED, CEILING_SEED.replace("2.5", ceiling)),
@@ -87,7 +89,7 @@ def compiled(ceiling: str = "2.5", drift: str = "4.0"):
         if old not in source:
             raise SystemExit(f"the protocol no longer contains {old!r}; update this tool")
         source = source.replace(old, new)
-    return resolve(refrain.parse(source), rest.AMP)
+    return resolve(refrain.parse(source), rest.AMP, settings={"drift_guard": drift_guard})
 
 
 def replay(ir, x: np.ndarray, gong_hold_s: float | None = None):
@@ -240,7 +242,8 @@ def main(argv=None) -> int:
             "delta_in_window_pct": span(r, "delta_in_window_pct")}
     pooled["drift_x_median"] = {}
     for scale in DRIFTS:
-        r = rows if scale == "4.0" else [measure(compiled(drift=scale), x) for x in data.values()]
+        # The drift guard ships switched off; these rows switch it on to measure it.
+        r = [measure(compiled(drift=scale, drift_guard=True), x) for x in data.values()]
         pooled["drift_x_median"][scale] = {"trips_per_min": span(r, "drift_trips_per_min"),
                                            "held_pct": span(r, "drift_held_pct")}
     for key in ("all_three_pct", "brook_current_pct", "ocean_current_pct", "deep_current_pct",

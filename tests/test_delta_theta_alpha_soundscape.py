@@ -130,8 +130,10 @@ def test_it_is_the_design_at_its_defaults():
     assert ir.controls["gong_hold"].default.value == 1.0
     # As in the alpha/theta file: no ratio target, so no review contract.
     assert not [k for k in ir.meta.fields if k.startswith("review_")]
-    for name in ("gongs", "delta_guard", "artifact_guard", "drift_guard"):
+    for name in ("gongs", "delta_guard", "artifact_guard"):
         assert_switch(ir, name, default=True)
+    # Eyes closed at Pz against the mastoids: the slow-drift hold is offered, off.
+    assert_switch(ir, "drift_guard", default=False)
     # It says what it is: an untested idea, attributed to no training study.
     meta = {k: v.value for k, v in ir.meta.fields.items() if hasattr(v, "value")}
     assert meta["evidence"] == "exploratory" and meta["status"] == "draft"

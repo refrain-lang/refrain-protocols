@@ -25,7 +25,7 @@
   - `delta_ceiling_uv`, seeded at 2.5 times the baseline median of the delta
     envelope, is the top of the window and the level at which a 5 s mute
     starts counting; the operator moves it and autopilot never does;
-  - `drift_guard` is a new run-time switch (default on): a hold on 0.5-1.5 Hz
+  - `drift_guard` is a new run-time switch (default off): a hold on 0.5-1.5 Hz
     activity, for slow eye movement and electrode drift;
   - autopilot is offered for the three thresholds (10% steps, exploratory).
     Its target is all three together 5-25% of clean time, chosen to contain

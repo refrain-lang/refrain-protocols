@@ -41,12 +41,12 @@ What has been checked in this implementation:
 | --- | --- |
 | All three together (alpha over, theta over, delta in its window) | 5–11% of the time, by person |
 | The same if the three bands were unrelated, at each person's own rates | 5–11% |
-| Share of time each sound was the current one | Brook 38–68% · ocean 12–41% · deep 14–24% |
+| Share of time each sound was the current one (drift guard off, as shipped) | Brook 41–72% · ocean 13–36% · deep 16–24% |
 | Time over threshold after seeding | Alpha 20–54% · theta 28–59% · delta 27–58% |
-| Gongs played per minute, both kinds together, by time in the stage | 0.5 s: 5.2 · **1 s: 1.2** · 1.5 s: 0.5 · 2 s: 0.1 · 3 s: none |
+| Gongs played per minute, both kinds together, by time in the stage | 0.5 s: 5.5 · **1 s: 1.2** · 1.5 s: 0.5 · 2 s: 0.1 · 3 s: none |
 | The same at the 1 s default, by kind | High 0.6 · low 0.6 (ten gongs in all) |
 | Delta over its ceiling, by ceiling as a multiple of the baseline median | 2: 1–16%, one person muted · **2.5: 0–7%, nobody muted** · 3: 0–4% |
-| Drift guard, by limit as a multiple of the baseline median: trips a minute, share of time held | 3: 1.5–5.1, 12–32% · **4: 0–2.2, 0–12%** · 5: 0–0.7, 0–6% |
+| Drift guard switched on (it ships off), by limit as a multiple of the baseline median: trips a minute, share of time held | 3: 1.5–5.1, 12–32% · **4: 0–2.2, 0–12%** · 5: 0–0.7, 0–6% |
 | Movement guard up at rest | Never |
 | Autopilot's verdict at the end of each block, with its watch cut from two minutes to 60 s to fit | "On track" for all six (the stack held 5–14% of the last clean minute). Run once by hand with a 20–50% target, not by the tool, it lowered a threshold for all six |
 
@@ -131,8 +131,9 @@ rewarding the three bands does anything.
   and is not a smooth sine has overtones at exactly twice and four times its
   frequency, which are the theta and alpha windows. One sharp-edged slow
   wave, or an eye movement, puts energy in all three at once. The drift
-  guard holds the sound on the larger slow eye movements and on electrode
-  drift. Nothing here tells a sharp slow wave from three rhythms.
+  guard, when switched on, holds the sound on the larger slow eye movements
+  and on electrode drift. Nothing here tells a sharp slow wave from three
+  rhythms.
 - **Falling asleep raises slow activity too.** That is why delta is rewarded
   only inside a window, and why the sound goes quiet when delta stays over
   its ceiling. The ceiling has not been checked against anyone falling
@@ -233,7 +234,7 @@ can sound then, until the mute below.
 | --- | --- | --- |
 | Delta high (`delta_high`) | `delta_envelope` has been over its ceiling for 5 s (dips under 0.5 s forgiven) | Mutes the three sounds and both gongs until delta is back under; 1 s release |
 | Movement (`artifact`) | `trace_level` is over five times its baseline median | Holds the sounds where they were; no gong; 0.5 s release |
-| Slow drift (`drift`) | `drift_level` is over four times its baseline median | Holds the sounds where they were; no gong; 3 s release |
+| Slow drift (`drift`), off unless switched on | `drift_level` is over four times its baseline median | Holds the sounds where they were; no gong; 3 s release |
 
 All three limits are measured from the baseline and do not adapt. The table
 says what the protocol's outputs do. What a person hears during each guard
@@ -244,7 +245,15 @@ Delta at or over its ceiling leaves the window at once: the ocean becomes
 the sound. The mute follows only if it stays there for five seconds, so that
 a single slow burst or a movement does not cut the sound.
 
-The drift guard is there because a slow eye movement or a drifting electrode
+**The drift guard is off unless switched on.** The session is eyes closed at
+a posterior site, and against a mastoid or ear reference a slow eye movement
+is small there. On the resting recordings the guard held the sound up to 12%
+of the time, on trips nobody examined. Switch it on when the reference
+electrode is near the eyes, or when the deep sound comes on with no slow
+rhythm in the trace. That it is not needed at Pz is a judgement, not a
+measurement.
+
+The guard exists because a slow eye movement or a drifting electrode
 puts energy in the delta band without any delta rhythm. On authored signals,
 with a 16 µV drift limit and a 2 µV delta threshold:
 
@@ -327,7 +336,8 @@ has not been run with this protocol.
   | Delta-high mute | The sound drops to the brook at a tenth of its level until delta is back under its ceiling. It is not silence |
   | Baseline stage | Silence |
 
-  A hold is therefore inaudible. At the default limit the drift guard held
+  A hold is therefore inaudible. Switched on, at its default limit, the
+  drift guard held
   the sound for up to 12% of the time on the resting recordings (its trips
   plus its 3 s release): for that share of the session what is heard is
   what the bands were doing when the hold began.
@@ -361,7 +371,7 @@ has not been run with this protocol.
 | Mute while delta stays over its ceiling | On | On / off | Yes | Off removes the mute and leaves the window where it is |
 | Movement guard | On | On / off | Yes | Enables the movement hold |
 | Movement limit | seeded | 10–500 µV | Yes | Five times the baseline median of `trace_level` |
-| Slow-drift guard | On | On / off | Yes | Enables the drift hold |
+| Slow-drift guard | Off | On / off | Yes | Enables the drift hold |
 | Slow-drift limit | seeded | 1–500 µV | Yes | Four times the baseline median of `drift_level` |
 
 The language has no step size for a control, so the 0.1 Hz precision of the
@@ -445,9 +455,10 @@ also let the advisor say which side of the window is the limiter.
   has not been tested against sleep, and delta is being rewarded just under
   it.
 - **Watch the eyes and the electrode.** Slow movement under closed lids is
-  what this protocol most easily mistakes for delta. If the drift guard is
-  up often, the delta readings between its holds deserve less trust, not
-  more.
+  what this protocol most easily mistakes for delta. The drift guard is
+  off by default; if the deep sound comes on with no slow rhythm in the
+  trace, switch it on. If it is then up often, the delta readings between
+  its holds deserve less trust, not more.
 - **Expect the feedback to lag.** The deep sound and the low gong answer to
   what delta was doing two to three seconds earlier.
 - **A silent stretch is the Baseline stage or a failed baseline. A stretch
