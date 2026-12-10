@@ -58,6 +58,13 @@ EXCLUDED = {
     # 0.04-0.15 Hz heart-rate band via rectify, not Hilbert: a different
     # envelope method on a band whose bandwidth-time floor is ~9 s.
     ("hrv_resonance.refrain", "lf_env"): "rectify envelope on a sub-hertz band",
+    # The slow-drift guard's detector, in theta_down's eye-guard form on
+    # 0.5-1.5 Hz. It has to be up before the delta envelope reacts: measured
+    # on authored events it crosses its limit 0.7-1.0 s ahead, where the
+    # four-stage Hilbert chain on the same band led by 0.1-0.3 s. A
+    # band_envelope was not tried; on a band 1 Hz wide the floor below asks
+    # it for at least 0.5-1 s of declared latency.
+    ("delta_theta_alpha_soundscape.refrain", "drift_level"): "rectified slow-drift detector for the drift guard",
 }
 
 # File -> the roadmap item (Stage 3 numbering) that migrates its envelopes.
@@ -80,6 +87,10 @@ WAITING = {
     # A replication: the four-stage chain carries the source paper's stated
     # 0.5 s smoothing time constant. Migrates with the rest of the family.
     "alpha_theta_soundscape.refrain": _ALPHA_THETA,
+    # The same chain on three narrow bands, in the center + ratio form that
+    # band_envelope does not take (as faa_f3f4), plus the alpha/theta file's
+    # whole-trace level. Untested as a protocol: it follows the family.
+    "delta_theta_alpha_soundscape.refrain": _ALPHA_THETA,
     "high_beta_down.refrain": "Stage 3 #5 high_beta_down (keep or retire)",
 }
 
