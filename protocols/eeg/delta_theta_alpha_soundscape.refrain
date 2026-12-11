@@ -82,16 +82,16 @@
 // theta and delta, not alpha. Only the low gong and the reward need all
 // three.
 //
-// THREE CENTRE CONTROLS, SET BY HAND. `alpha_peak_hz`, `theta_center_hz` and
-// `delta_center_hz` default to 10, 5 and 2.5 Hz. SET THEM TO THE PERSON'S
-// ALPHA PEAK, HALF OF IT AND A QUARTER OF IT (9.6 / 4.8 / 2.4). Nothing
-// checks that they are: the language cannot yet derive a band centre from a
-// control by arithmetic (`center: alpha_peak_hz / 2` resolves, then fails
-// when the engine builds the filter, on refrain 0.29 and 0.31 alike), so the
-// one-control form the idea calls for is not available. All three are fixed
-// when the session starts: the thresholds are seeded for the bands in use,
-// so moving a band mid-session would leave them measuring something else.
-// Measure the peak beforehand; this file does not.
+// ONE CENTRE CONTROL. `alpha_peak_hz` (default 10 Hz) places all three
+// bands: alpha on it, theta on half of it and delta on a quarter of it, so a
+// peak of 9.6 Hz gives 9.6 / 4.8 / 2.4. SET IT TO THE PERSON'S ALPHA PEAK.
+// Theta and delta cannot be placed on their own; that is the idea, not an
+// omission. The halving is written in the band (`center: alpha_peak_hz /
+// 2`), which needs refrain 0.32: on 0.31 that line resolves and then fails
+// when the engine builds the filter. The bands are fixed when the session
+// starts: the thresholds are seeded for the bands in use, so moving a band
+// mid-session would leave them measuring something else. Measure the peak
+// beforehand; this file does not.
 //
 // THE BANDS ARE SLOW. A narrow band cannot respond quickly, and the lower it
 // is the slower. Measured on this file's own filters at 250 Hz, a tone
@@ -254,7 +254,7 @@ protocol "delta_theta_alpha_soundscape" {
     advanced_controls = [
       "site",
       "block_len",
-      "alpha_peak_hz", "theta_center_hz", "delta_center_hz",
+      "alpha_peak_hz",
       "gong_hold",
       "delta_guard",
       "artifact_guard", "artifact_limit_uv",
@@ -274,8 +274,8 @@ protocol "delta_theta_alpha_soundscape" {
   }
 
   // The three trained bands, each from its centre / sqrt(1.25) to its
-  // centre * sqrt(1.25). The centres are meant to be f, f / 2 and f / 4 (see
-  // THREE CENTRE CONTROLS). See THE BANDS ARE SLOW for the smoothing.
+  // centre * sqrt(1.25). The centres are f, f / 2 and f / 4 of one control
+  // (see ONE CENTRE CONTROL). See THE BANDS ARE SLOW for the smoothing.
   derive "alpha_envelope" {
     from = "raw"
     pipeline = [
@@ -289,7 +289,7 @@ protocol "delta_theta_alpha_soundscape" {
   derive "theta_envelope" {
     from = "raw"
     pipeline = [
-      bandpass(center: theta_center_hz, bandwidth: ratio(1.25), order: 4),
+      bandpass(center: alpha_peak_hz / 2, bandwidth: ratio(1.25), order: 4),
       hilbert(),
       magnitude(),
       smooth(tau: 250 ms),
@@ -299,7 +299,7 @@ protocol "delta_theta_alpha_soundscape" {
   derive "delta_envelope" {
     from = "raw"
     pipeline = [
-      bandpass(center: delta_center_hz, bandwidth: ratio(1.25), order: 4),
+      bandpass(center: alpha_peak_hz / 4, bandwidth: ratio(1.25), order: 4),
       hilbert(),
       magnitude(),
       smooth(tau: 500 ms),
@@ -608,25 +608,13 @@ protocol "delta_theta_alpha_soundscape" {
       label   = "Training site"
     }
 
-    // Band centres (resolve-time only). Set the first to the person's alpha
-    // peak, to 0.1 Hz, and the other two to half and a quarter of it. The
-    // ranges are the alpha range halved and quartered.
+    // The one band centre (resolve-time only). Set it to the person's alpha
+    // peak, to 0.1 Hz. Theta is centred on half of it and delta on a quarter,
+    // so its range puts theta at 4-6 Hz and delta at 2-3 Hz.
     alpha_peak_hz = frequency {
       default      = 10 Hz
       range        = (8 Hz, 12 Hz)
-      label        = "Alpha peak frequency"
-      live_tunable = false
-    }
-    theta_center_hz = frequency {
-      default      = 5 Hz
-      range        = (4 Hz, 6 Hz)
-      label        = "Theta centre (half the alpha peak)"
-      live_tunable = false
-    }
-    delta_center_hz = frequency {
-      default      = 2.5 Hz
-      range        = (2 Hz, 3 Hz)
-      label        = "Delta centre (a quarter of the alpha peak)"
+      label        = "Alpha peak frequency (theta and delta follow at half and a quarter)"
       live_tunable = false
     }
 

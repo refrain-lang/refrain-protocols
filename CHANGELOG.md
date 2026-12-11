@@ -17,11 +17,9 @@
     roles `brook`, `ocean`, `deep`), of which exactly one is above zero at a
     time, and two events (`feedback_pair_gong`, `feedback_stack_gong`; asset
     roles `gong_high`, `gong_low`). No fallback outputs and no sound pack;
-  - three centre controls (`alpha_peak_hz`, `theta_center_hz`,
-    `delta_center_hz`) that the operator must set to the peak, half and a
-    quarter: the language cannot derive a band centre from a control
-    (`center: alpha_peak_hz / 2` resolves, then fails when the engine builds
-    the filter);
+  - one centre control, `alpha_peak_hz`: theta is centred on half of it and
+    delta on a quarter (`center: alpha_peak_hz / 2`), so the operator sets
+    the person's alpha peak and nothing else;
   - `delta_ceiling_uv`, seeded at 2.5 times the baseline median of the delta
     envelope, is the top of the window and the level at which a 5 s mute
     starts counting; the operator moves it and autopilot never does;
@@ -34,7 +32,7 @@
     `balance_margin = 20%` raises a band that is over its own line more than
     65% of the time; over the range the alpha threshold is still raised
     first;
-  - it needs refrain 0.31, as `alpha_theta_soundscape` does.
+  - it needs refrain 0.32, for arithmetic on a control in a band centre.
   Three defaults were set from the same six resting recordings as the
   alpha/theta file (`tools/delta_theta_alpha_rest_rates.py` reproduces them,
   and with `--noise` the chance rates): a gong after 1 s in a stage (1.2 a

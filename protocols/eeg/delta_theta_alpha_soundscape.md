@@ -16,11 +16,11 @@ using it.
 | Evidence tag | Exploratory |
 | Default site | Pz, referenced to the amplifier reference |
 | Default session | 17 minutes: 2 quiet, then 15 with feedback |
-| Needs | Refrain 0.31 or later, as `alpha_theta_soundscape` does |
+| Needs | Refrain 0.32 or later (`alpha_theta_soundscape` needs 0.31) |
 
 What has been checked in this implementation:
 
-- It parses, resolves and steps on Refrain 0.31 against the research
+- It parses, resolves and steps on Refrain 0.32 against the research
   amplifier profile, and `tests/test_delta_theta_alpha_soundscape.py` pins
   the seeding, the three stages and their levels, the delta window, both
   gongs, the three guards, the reward checks and the autopilot moves on the
@@ -147,8 +147,8 @@ One referential channel, Pz by default.
 | Signal | Band at the defaults | Processing | Reaches half / 90% of a tone's level after |
 | --- | --- | --- | --- |
 | `alpha_envelope` | 8.9–11.2 Hz, centred on `alpha_peak_hz` | bandpass → Hilbert magnitude → 0.25 s smoothing | 0.7 s / 1.0 s |
-| `theta_envelope` | 4.5–5.6 Hz, centred on `theta_center_hz` | same | 1.2 s / 1.6 s |
-| `delta_envelope` | 2.2–2.8 Hz, centred on `delta_center_hz` | same, 0.5 s smoothing | 2.2 s / 3.0 s |
+| `theta_envelope` | 4.5–5.6 Hz, centred on `alpha_peak_hz` ÷ 2 | same | 1.2 s / 1.6 s |
+| `delta_envelope` | 2.2–2.8 Hz, centred on `alpha_peak_hz` ÷ 4 | same, 0.5 s smoothing | 2.2 s / 3.0 s |
 | `trace_level` | 1–30 Hz | bandpass → Hilbert magnitude → 0.1 s smoothing | as in the alpha/theta file |
 | `drift_level` | 0.5–1.5 Hz | second-order bandpass → rectify → 0.2 s average | the eye-guard detector of `theta_down` |
 
@@ -157,14 +157,13 @@ about 11% either side, so the three are equally wide in proportion: about
 2.2, 1.1 and 0.56 Hz. Energy at 6.5 Hz does not count as theta, and energy
 at 3.5 Hz does not count as delta.
 
-**Three centre controls, set by hand.** Set `alpha_peak_hz` to the person's
-alpha peak, `theta_center_hz` to half of it and `delta_center_hz` to a
-quarter of it. **Nothing checks that they are.** The idea calls for one
-control, but the language cannot yet derive a band centre from a control by
-arithmetic: `center: alpha_peak_hz / 2` resolves and then fails when the
-engine builds the filter. All three are fixed when the session starts,
-because the thresholds are seeded for the bands in use. This protocol does
-not measure the peak.
+**One centre control.** Set `alpha_peak_hz` to the person's alpha peak. The
+theta band is centred on half of it and the delta band on a quarter, so a
+peak of 9.6 Hz gives 9.6, 4.8 and 2.4 Hz. Theta and delta cannot be placed
+on their own. The halving is written in the band itself
+(`center: alpha_peak_hz / 2`), which needs refrain 0.32. The bands are fixed
+when the session starts, because the thresholds are seeded for the bands in
+use. This protocol does not measure the peak.
 
 **The bands are slow.** A narrow band cannot respond quickly, and the lower
 it is the slower. The delays in the table were measured at 250 Hz with a
@@ -346,12 +345,11 @@ has not been run with this protocol.
 - **Load the file with "Open protocol file…"** until the Recorder's pin on
   this library moves to a release that contains it, and choose "Continuous
   texture".
-- **It needs a Recorder on Refrain 0.31 or later**, which is what the
-  Recorder pins. Under Refrain 0.29.0 this file does not compile, and
-  neither does `alpha_theta_soundscape`: both stop at the same construct, an
-  on/off switch written as a `boolean` control. With that one construct
-  rewritten the old way, both compile and step under 0.29.0, so this file
-  adds nothing that the alpha/theta file does not already need.
+- **It needs a Recorder on Refrain 0.32 or later.** Two constructs set
+  that: an on/off switch written as a `boolean` control (0.31, which
+  `alpha_theta_soundscape` needs too), and a band centre written as half or
+  a quarter of a control (0.32). On Refrain 0.31 this file resolves and then
+  fails when the engine builds the theta filter.
 
 ## Controls
 
@@ -365,9 +363,7 @@ has not been run with this protocol.
 | Time in a stage before its gong | 1 s | 0.5–5 s | Yes | Longer makes gongs rarer; at 2 s they all but disappear (see Status). A host sets it in milliseconds |
 | Feedback length | 15 min | 15–30 min | No | Length of the Training stage |
 | Training site | Pz | Host-supported placements | No | Active electrode |
-| Alpha peak frequency | 10 Hz | 8–12 Hz | No | Centre of the alpha band. Set to the person's peak, to 0.1 Hz |
-| Theta centre | 5 Hz | 4–6 Hz | No | **Set to half the alpha peak** |
-| Delta centre | 2.5 Hz | 2–3 Hz | No | **Set to a quarter of the alpha peak** |
+| Alpha peak frequency | 10 Hz | 8–12 Hz | No | Centre of the alpha band. Set to the person's peak, to 0.1 Hz. Theta is centred on half of it (4–6 Hz) and delta on a quarter (2–3 Hz) |
 | Mute while delta stays over its ceiling | On | On / off | Yes | Off removes the mute and leaves the window where it is |
 | Movement guard | On | On / off | Yes | Enables the movement hold |
 | Movement limit | seeded | 10–500 µV | Yes | Five times the baseline median of `trace_level` |
@@ -448,9 +444,9 @@ also let the advisor say which side of the window is the limiter.
 
 ## Practitioner notes
 
-- **Set the three centres before the session**, from a measured alpha peak.
-  A wrong peak moves all three bands off what the idea is about, and nothing
-  in the protocol will show it.
+- **Set the alpha peak before the session**, from a measured peak. A wrong
+  peak moves all three bands off what the idea is about, and nothing in the
+  protocol will show it.
 - **Watch for sleep yourself.** The ceiling and its mute are a backstop that
   has not been tested against sleep, and delta is being rewarded just under
   it.
@@ -474,7 +470,7 @@ also let the advisor say which side of the window is the limiter.
 
 The host should keep the raw EEG, the three envelopes, the four seeded lines
 and every later change to them, the three guard states, each gong, the
-position of each switch, the three centre frequencies, and the stage
+position of each switch, the alpha peak setting, and the stage
 boundaries.
 
 No `review_*` metadata is declared, for the reason the alpha/theta guide

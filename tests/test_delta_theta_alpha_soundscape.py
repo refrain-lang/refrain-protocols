@@ -143,23 +143,31 @@ def test_it_is_the_design_at_its_defaults():
 
 def test_the_three_bands_are_a_peak_its_half_and_its_quarter_and_equally_wide():
     ir = _ir()
-    c = ir.controls
-    centres = ("alpha_peak_hz", "theta_center_hz", "delta_center_hz")
-    assert [c[n].default.value for n in centres] == [10.0, 5.0, 2.5]
-    # The language cannot halve a control for a band centre, so the ranges are
-    # what keeps the three in step: the alpha range, halved and quartered.
-    lo, hi = c["alpha_peak_hz"].range_low.value, c["alpha_peak_hz"].range_high.value
-    assert (lo, hi) == (8.0, 12.0)
-    for name, div in zip(centres, (1, 2, 4)):
-        assert (c[name].range_low.value, c[name].range_high.value) == (lo / div, hi / div)
-        assert not c[name].live_tunable        # the thresholds are seeded for the bands in use
-    derives = ir_to_json_obj(ir)["derives"]
-    for band, control in zip(("alpha", "theta", "delta"), centres):
+    peak = ir.controls["alpha_peak_hz"]
+    assert peak.default.value == 10.0
+    assert (peak.range_low.value, peak.range_high.value) == (8.0, 12.0)
+    assert not peak.live_tunable               # the thresholds are seeded for the bands in use
+    # One control places all three: theta and delta have none of their own.
+    assert not [n for n in ir.controls if n.endswith(("center_hz", "centre_hz"))]
+    doc = ir_to_json_obj(ir)
+    derives, computed = doc["derives"], doc["computed_controls"]
+
+    def centre(ref):
+        """What a band's centre is: (what the alpha peak is divided by, its value at the defaults)."""
+        if ref["target"] == "control/alpha_peak_hz":
+            return 1, ref["default"]
+        derived = computed[ref["target"].removeprefix("control/")]
+        expr = derived["expr"]
+        assert (expr["node"], expr["op"]) == ("binop", "/"), expr
+        assert expr["left"]["target"] == "control/alpha_peak_hz"
+        return expr["right"]["value"], derived["default"]
+
+    for band, div in zip(("alpha", "theta", "delta"), (1, 2, 4)):
         call = derives[f"{band}_envelope"]["expression"]
         while call["callee"] != "bandpass":
             call = call["args"][0]["value"]
         args = {a["name"]: a["value"] for a in call["args"] if a["name"]}
-        assert args["center"]["target"] == f"control/{control}"
+        assert centre(args["center"]) == (div, 10.0 / div)
         # The same ratio for all three: each band is as wide as the others, in proportion.
         assert args["bandwidth"]["callee"] == "ratio"
         assert args["bandwidth"]["args"][0]["value"]["value"] == 1.25
@@ -419,22 +427,17 @@ def test_switching_the_gongs_off_leaves_the_water_alone(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.parametrize("moved", ["alpha_peak_hz", "theta_center_hz", "delta_center_hz", "all"])
-def test_each_centre_control_moves_its_own_band(moved, backend):
-    """Tones at 10 / 5 / 2.5 Hz and at 12 / 6 / 3 Hz, against the default and the moved centres."""
-    names = {"alpha_peak_hz": "alpha", "theta_center_hz": "theta", "delta_center_hz": "delta"}
-    high = {"alpha_peak_hz": 12.0, "theta_center_hz": 6.0, "delta_center_hz": 3.0}
-    settings = high if moved == "all" else {moved: high[moved]}
-    ev = _live(_short(**settings, **NO_GUARDS), backend)
-    at_default, _ = _step(ev, _tone(12, 10.0, 10.0, 10.0))
-    at_high, _ = _step(ev, _tone(12, 10.0, 10.0, 10.0, start=12, hz=(12.0, 6.0, 3.0)))
-    for control, band in names.items():
-        default_hz = at_default[f"{band}_envelope"][-FS:].mean()
-        high_hz = at_high[f"{band}_envelope"][-FS:].mean()
-        if control in settings:
-            assert high_hz > 7.5 and default_hz < 2.5, (band, default_hz, high_hz)
-        else:
-            assert default_hz > 7.5 and high_hz < 2.5, (band, default_hz, high_hz)
+@pytest.mark.parametrize("peak", [8.0, 9.6, 12.0])
+def test_the_alpha_peak_moves_all_three_bands_together(peak, backend):
+    """Tones at the peak, its half and its quarter, then at 10 / 5 / 2.5 Hz (or 12 / 6 / 3 for a peak near 10)."""
+    ev = _live(_short(alpha_peak_hz=peak, **NO_GUARDS), backend)
+    off = (12.0, 6.0, 3.0) if abs(peak - 10.0) < 1.0 else (10.0, 5.0, 2.5)
+    on_band, _ = _step(ev, _tone(12, 10.0, 10.0, 10.0, hz=(peak, peak / 2, peak / 4)))
+    off_band, _ = _step(ev, _tone(12, 10.0, 10.0, 10.0, start=12, hz=off))
+    for band in ("alpha", "theta", "delta"):
+        on_hz = on_band[f"{band}_envelope"][-FS:].mean()
+        off_hz = off_band[f"{band}_envelope"][-FS:].mean()
+        assert on_hz > 7.5 and off_hz < 2.5, (band, on_hz, off_hz)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

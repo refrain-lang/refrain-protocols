@@ -436,8 +436,6 @@
           "site",
           "block_len",
           "alpha_peak_hz",
-          "theta_center_hz",
-          "delta_center_hz",
           "gong_hold",
           "delta_guard",
           "artifact_guard",
