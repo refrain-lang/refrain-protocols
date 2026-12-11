@@ -63,8 +63,13 @@ classifiers = [
 # has no path for a `boolean` used as a condition and refuses the file; the
 # run-time choice compiles to IR-JSON 0.10, which a 0.30 core refuses at load.
 # So resolver and core both have to be 0.31.
+#
+# v0.32.0 is load-bearing for the resolver: `delta_theta_alpha_soundscape`
+# centres its theta and delta bands on arithmetic on one control
+# (`center: alpha_peak_hz / 2`). 0.31 resolves that and then fails when the
+# evaluator builds the filter. The lowered document is still IR-JSON 0.10.
 dependencies = [
-  "refrain >= 0.31.0",
+  "refrain >= 0.32.0",
 ]
 
 [project.optional-dependencies]

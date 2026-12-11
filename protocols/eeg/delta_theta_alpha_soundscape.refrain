@@ -1,0 +1,684 @@
+// Delta/theta/alpha with a three-sound water ladder. AN UNTESTED IDEA, NOT A
+// REPLICATION. It has not been run on a person, and no training study was
+// used to design it.
+//
+// WHAT IT IS. Eyes closed, one posterior site. It rewards energy at three
+// frequencies at once: the person's alpha peak f, half of it and a quarter of
+// it (10 / 5 / 2.5 Hz by default; 9.6 / 4.8 / 2.4 Hz for a 9.6 Hz peak). One
+// of three background sounds is always the current one, and the deepest stage
+// reached decides which:
+//   brook   while f/2 (theta) is under its threshold; its level follows f;
+//   ocean   while theta is at or over its threshold and f/4 (delta) is not in
+//           its window; its level follows theta;
+//   deep    while theta is at or over its threshold AND delta is in its
+//           window; its level follows delta.
+// Delta has two lines, a threshold and a ceiling, and counts only between
+// them. A high gong marks alpha and theta staying over their thresholds
+// together; a low gong marks all three together, delta in its window.
+//
+// WHAT IS TAKEN FROM `alpha_theta_soundscape` (see that file and its guide):
+// the montage; the session (a silent two-minute eyes-closed baseline that
+// seeds held thresholds at the 55th percentile of the last 110 s, then 15
+// minutes of feedback, no closing muted phase); one sound above zero at a
+// time, cross-faded by the host; the level curve and its 15% floor; the gong
+// mechanics (`gong_hold`, 2 s re-arm, 8 s spacing, the `gongs` switch); the
+// movement guard; muting once slow activity has stayed high for 5 s; a
+// reward block that only scores; and the autopilot step and timing. That file
+// replicates a published design. This one borrows its machinery and none of
+// its evidence.
+//
+// WHAT IS NEW AND UNTESTED (every item is a starting point):
+//   - the idea itself: three narrow bands at f, f/2 and f/4, all rewarded;
+//   - the band width: each band runs from its centre / sqrt(1.25) to its
+//     centre * sqrt(1.25), about 11% either side (8.9-11.2, 4.5-5.6 and
+//     2.2-2.8 Hz at the defaults);
+//   - the smoothing (250 ms on alpha and theta, 500 ms on delta);
+//   - the delta window: a ceiling at two and a half times the baseline median
+//     of the delta envelope, and "in the window" meaning at or over the
+//     threshold and under the ceiling;
+//   - the third sound and what selects it;
+//   - what the two gongs mean here (the top pair; the full stack) and the 1 s
+//     a stage must hold before its gong;
+//   - the slow-drift guard (0.5-1.5 Hz, four times its baseline median, a
+//     3 s release), which is off unless switched on;
+//   - the reward (all three at once), the autopilot's 5-25% target and its
+//     20-point balance margin.
+//
+// WHERE THE DOUBLING COMES FROM. Klimesch proposed that the centre
+// frequencies of the EEG rhythms form a doubling series, with 2.5, 5 and 10
+// Hz for delta, theta and alpha (Frontiers in Human Neuroscience 7:766, 2013;
+// European Journal of Neuroscience 48(7), 2431-2453, 2018). That proposal is
+// the source of the three frequencies and of nothing else here. It is a
+// hypothesis about how rhythms are arranged, not a training method, and it is
+// not evidence that rewarding the three bands does anything.
+//
+// WHAT IT CANNOT TELL APART. Read this before using it.
+//   - AMPLITUDE, NOT TIMING. It rewards energy at the three frequencies. It
+//     never checks that the waves line up, so three strong bands that have
+//     nothing to do with each other count in full.
+//   - ONE SLOW WAVE CAN FILL ALL THREE WINDOWS. A wave that repeats at f/4
+//     and is not a smooth sine has overtones at exactly twice and four times
+//     its frequency, which are the theta and alpha windows. One sharp-edged
+//     slow wave, or an eye movement, puts energy in all three at once. The
+//     drift guard, when switched on, holds the sound on the larger slow eye
+//     movements and on electrode drift; nothing here tells a sharp slow wave
+//     from three rhythms.
+//   - FALLING ASLEEP RAISES SLOW ACTIVITY TOO. That is why delta is rewarded
+//     only inside a window and why the sound goes quiet when delta stays over
+//     its ceiling. The ceiling has not been checked against anyone falling
+//     asleep.
+//   - AT REST IT IS CHANCE. The lines are percentiles of the person's own
+//     baseline, so noise with no rhythm in it passes them as often as resting
+//     EEG does: all three together 8-12% of the time and 0.6 to 1.9 gongs a
+//     minute over four 15-minute runs (`--noise` on the tool below), against
+//     5-11% and 1.2 a minute in the recordings below.
+//   - NOBODY HAS TESTED WHETHER TRAINING THIS DOES ANYTHING.
+//
+// ONE SOUND AT A TIME. Today's Coherence Recorder texture mixer has one
+// active layer: of the layers above zero it plays the one with the highest
+// priority. So exactly one of `feedback_brook`, `feedback_ocean` and
+// `feedback_deep` is above zero at any moment, and the smoothing between them
+// is the host's attack time. The ladder is not strict: the deep sound needs
+// theta and delta, not alpha. Only the low gong and the reward need all
+// three.
+//
+// ONE CENTRE CONTROL. `alpha_peak_hz` (default 10 Hz) places all three
+// bands: alpha on it, theta on half of it and delta on a quarter of it, so a
+// peak of 9.6 Hz gives 9.6 / 4.8 / 2.4. SET IT TO THE PERSON'S ALPHA PEAK.
+// Theta and delta cannot be placed on their own; that is the idea, not an
+// omission. The halving is written in the band (`center: alpha_peak_hz /
+// 2`), which needs refrain 0.32: on 0.31 that line resolves and then fails
+// when the engine builds the filter. The bands are fixed when the session
+// starts: the thresholds are seeded for the bands in use, so moving a band
+// mid-session would leave them measuring something else. Measure the peak
+// beforehand; this file does not.
+//
+// THE BANDS ARE SLOW. A narrow band cannot respond quickly, and the lower it
+// is the slower. Measured on this file's own filters at 250 Hz, a tone
+// switched on at the band centre reaches half its level after about 0.7 s
+// (alpha), 1.2 s (theta) and 2.2 s (delta), and 90% after 1.0, 1.6 and 3.0 s.
+// The smoothing is the least that keeps the envelope steady: the band filter
+// sets most of the delay, and delta carries 500 ms only because the Hilbert
+// stage leaves a ripple at twice the frequency on a band this low (6% of the
+// level at 250 ms, 3% at 500 ms). The same stage reads a 2.5 Hz tone about
+// 18% low; every line is seeded from the person's own envelope, so that
+// cancels. What the person hears therefore trails delta by two to three
+// seconds, before the host's cross-fade.
+//
+// THE DELTA WINDOW. `delta_threshold_uv` is seeded like the other two
+// thresholds. `delta_ceiling_uv` is seeded at two and a half times the
+// baseline median of the same envelope. A multiple of the median, the form
+// `alpha_theta_soundscape` uses for its sleep limit, and not a high
+// percentile: 110 s of a band this narrow holds only a few dozen independent
+// values, so a 95th percentile would rest on the two or three largest slow
+// bursts of the baseline, or on one eye movement. Delta at or over the
+// ceiling is out of the window at once (the ocean is then the sound); once it
+// has stayed over for 5 s (dips under half a second forgiven) the
+// `delta_high` guard mutes the sounds and the gongs until it comes back
+// under. The ceiling is held, the operator can move it, and autopilot never
+// does. `delta_guard` switches the mute off and leaves the window alone.
+//
+// GONGS. One gong per stretch: the condition must hold for `gong_hold`, and
+// must then have been false for 2 s before the same gong can sound again.
+// The high gong needs alpha and theta over their thresholds with delta
+// OUTSIDE its window; the low gong needs the same two with delta INSIDE it.
+// The two conditions cannot both be true, so the low gong replaces the high
+// one as delta comes in, and two gongs are never closer than `gong_hold`.
+// `gongs` switches both off, the way the alpha/theta file does it. How loud
+// a gong is belongs to the host and its sound pack.
+//
+// GUARDS. `delta_high` mutes (above). `artifact` holds on a whole-trace level
+// over five times its baseline median, as in the alpha/theta file. `drift`
+// IS OFF UNLESS SWITCHED ON (`drift_guard`). The session is eyes closed at a
+// posterior site, and against a mastoid or ear reference a slow eye movement
+// is small there; on the resting recordings the guard held the sound up to
+// 12% of the time on trips nobody examined. Switch it on when the reference
+// is near the eyes, or when the deep sound comes on with no slow rhythm in
+// the trace. That it is not needed at Pz is a judgement, not a measurement.
+// Switched on, it
+// holds on 0.5-1.5 Hz activity over four times its baseline median: a slow
+// eye movement or a drifting electrode lifts that band as well as the delta
+// band. Its detector is the library's eye-guard form (`theta_down`: a
+// second-order band filter, rectify, a 200 ms average), which rises sooner
+// than a band envelope. On authored signals, with a 16 uV drift limit and a
+// 2 uV delta threshold, the hold begins 0.7 to 1.0 s before the delta
+// envelope crosses its threshold, and it is kept for 3 s after the drift
+// level clears because the delta filter rings on. That covers a shift of gaze
+// of up to 100 uV with half a second to spare; after a 200 uV one the delta
+// envelope stays over its threshold 0.7 s longer than the hold. It catches
+// the larger events only: a 60 uV half-second bump or a 75 uV shift of gaze
+// trips it; a 50 uV shift of gaze does not, and lifts the delta envelope over
+// that threshold for about three seconds. None of the three limits adapts
+// during the session.
+//
+// WHAT THE PERSON HEARS DURING A GUARD, in Coherence Recorder (its branch
+// feat/alpha-theta-soundscape-sounds, read 2026-12-10). During a hold, the
+// movement guard or the drift guard, the sound stays as it was, through the
+// guard and its release: nothing audible marks it. During the delta mute
+// the sound drops to the brook at a tenth of its level. It does not go
+// silent; only the baseline does.
+//
+// MEASURED ON REAL EEG (2026-12-10). The six people and the method of the
+// alpha/theta file's measurement: eyes-closed rest at Pz from OpenNeuro
+// ds003478, about 82 s of feedback each after a 60 s baseline, 8.2 min in
+// all, everyone awake, nobody being trained.
+// `tools/delta_theta_alpha_rest_rates.py` reproduces these from the
+// recordings, which are not in this repository. A 55 s seed window is short
+// for a band half a hertz wide, so read every figure as rough:
+//   - all three together 5-11% of the time, by person. Three unrelated bands
+//     at the same rates would give 5-11%: at rest the bands rise and fall
+//     independently;
+//   - the brook was the current sound 41-72% of the time, the ocean 13-36%,
+//     the deep sound 16-24% (drift guard off, as shipped);
+//   - gongs played per minute, both kinds together, by `gong_hold`: 0.5 s
+//     5.5, 1 s 1.2, 1.5 s 0.5, 2 s 0.1, 3 s none. At 1 s that is 0.6 high and
+//     0.6 low, ten gongs in all. The alpha/theta file's 2 s would leave this
+//     one all but silent. Hence 1 s;
+//   - the ceiling, by multiple of the baseline median: at 2 delta was over it
+//     1-16% of the time and one person was muted (1.9%); at 2.5, 0-7% and
+//     nobody muted; at 3, 0-4%. Hence 2.5. Nobody slept, so this says
+//     nothing about whether the ceiling catches sleep;
+//   - the drift guard, by multiple: at 3 it tripped 1.5-5.1 times a minute
+//     and held the sound 12-32% of the time; at 4, 0-2.2 times and 0-12%; at
+//     5, 0-0.7 times and 0-6%. Hence 4, which still holds the sound a tenth
+//     of the time for two of the six. Whether those trips are eye movements
+//     was not checked;
+//   - the movement guard never tripped;
+//   - the autopilot advisor, with its watch cut from two minutes to 60 s so
+//     that an 82 s block reaches a verdict: on track for all six, the stack
+//     holding 5-14% of the last clean minute. Run once by hand with a 20-50%
+//     target, it lowered a threshold for all six.
+//
+// THE REWARD BLOCK IS FOR SCORING ONLY. `reward.event` is true while alpha
+// and theta are over their thresholds and delta is in its window, for a
+// second. Nothing sounds on it. "Delta in its window" is two named checks,
+// `delta` (over the threshold) and `delta_ceiling` (under the ceiling):
+// autopilot may only move a knob automatically when a check compares its
+// signal directly against that knob, which a combined window check does not.
+// Two checks also let the advisor say which side of the window is the
+// limiter.
+//
+// AUTOPILOT IS OFFERED, OFF UNLESS THE OPERATOR TURNS IT ON. Each of the
+// three thresholds has a policy that fixes its own check, 10% at a time, with
+// two clean minutes of watching and two minutes between moves, as in the
+// alpha/theta file. The target is all three together 5-25% of clean time.
+//   - WHERE THE RANGE COMES FROM. It was chosen to contain where
+//     baseline-seeded lines start: 5-11% on the six resting recordings above
+//     (8-12% on noise). The alpha/theta file's 30-65% is for one band and
+//     does not carry over: three bands each over their line about half the
+//     time are together far less often. It is an untested starting point.
+//   - UNDER 5% the full stack almost never happens, so the advisor eases the
+//     limiter: it lowers the threshold of the band furthest below the rate
+//     its seed was drawn for. A range that started above the seeded lines
+//     would have had it lower every line from the first minute, until the
+//     ocean was on nearly all the time and told the person nothing.
+//   - OVER 25% the stack is too easy and a threshold is raised: alpha first,
+//     then theta, then delta (`tighten_first`), because asking for more of
+//     the fastest band carries the least risk of rewarding drowsiness. An
+//     order is needed at all because the check that passes most often is the
+//     ceiling, which has no knob to tighten.
+//   - INSIDE THE RANGE (`balance_margin = 20%`), a band over its own line
+//     more than 65% of the time is raised one step even though the stack is
+//     on target: 20 points over the 45% its seed was drawn for, and the top
+//     of the alpha/theta file's range for one band. Without it every raise
+//     went to alpha, and a band could sit over its line nearly all the time
+//     while the stack stayed in range. It does not change which threshold
+//     is raised while the stack is over 25%: that is still alpha, so a
+//     session that starts far too easy spends its moves on alpha before the
+//     others get a turn (on authored signals, nine moves and 18 minutes
+//     when alpha and theta both started over their lines about 90% of the
+//     time).
+//   - WHEN THE CEILING IS THE LIMITER the advisor says so and holds. The
+//     ceiling is never moved automatically.
+//
+// Amp-portable: reads amp.reference.
+
+protocol "delta_theta_alpha_soundscape" {
+
+  meta {
+    version         = "1.0.0"
+    evidence        = "exploratory"
+    description     = "Untested: rewards energy at the alpha peak, half of it and a quarter of it, with brook, ocean and deep background sounds and two gongs"
+    title           = "Deep meditative state — delta/theta/alpha ladder with three water sounds"
+    summary         = "Eyes-closed posterior training, untested, where a brook follows alpha, ocean waves follow theta at half the alpha frequency, and a deeper sound follows delta at a quarter of it while delta stays inside a window."
+    family          = "delta_theta_alpha"
+    threshold_style = "baseline"
+    feedback_style  = "layered_texture"
+    session_shape   = "single"
+    status          = "draft"
+    modality        = "eeg"
+    eyes            = "closed"
+    goals           = ["deep_meditative"]
+    author          = "Peak Mind"
+    citation        = "Peak Mind practice team 2026: an untested idea, not taken from a training study. Frequencies after the doubling series proposed by Klimesch 2013 (Front Hum Neurosci 7:766); machinery from alpha_theta_soundscape."
+    advanced_controls = [
+      "site",
+      "block_len",
+      "alpha_peak_hz",
+      "gong_hold",
+      "delta_guard",
+      "artifact_guard", "artifact_limit_uv",
+      "drift_guard", "drift_limit_uv",
+    ]
+  }
+
+  requires {
+    coupling    = "ac"
+    sample_rate = ">= 250 Hz"
+    impedance   = "not_required"
+    markers     = "not_required"
+  }
+
+  input "raw" {
+    montage = referential(active: site, reference: amp.reference)
+  }
+
+  // The three trained bands, each from its centre / sqrt(1.25) to its
+  // centre * sqrt(1.25). The centres are f, f / 2 and f / 4 of one control
+  // (see ONE CENTRE CONTROL). See THE BANDS ARE SLOW for the smoothing.
+  derive "alpha_envelope" {
+    from = "raw"
+    pipeline = [
+      bandpass(center: alpha_peak_hz, bandwidth: ratio(1.25), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 250 ms),
+    ]
+  }
+
+  derive "theta_envelope" {
+    from = "raw"
+    pipeline = [
+      bandpass(center: alpha_peak_hz / 2, bandwidth: ratio(1.25), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 250 ms),
+    ]
+  }
+
+  derive "delta_envelope" {
+    from = "raw"
+    pipeline = [
+      bandpass(center: alpha_peak_hz / 4, bandwidth: ratio(1.25), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 500 ms),
+    ]
+  }
+
+  // Size of the whole trace, for the movement guard, as in the alpha/theta
+  // file.
+  derive "trace_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (1 Hz, 30 Hz), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 100 ms),
+    ]
+  }
+
+  // Slow eye movement and electrode drift, for the drift guard. Below every
+  // delta window the alpha-peak range allows (the lowest starts at 1.8 Hz).
+  derive "drift_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (0.5 Hz, 1.5 Hz), order: 2),
+      rectify(),
+      smooth(tau: 200 ms),
+    ]
+  }
+
+  // How far each band is into its sound: 0 at half its threshold or below,
+  // 0.5 at the threshold, 1 at one and a half times it or above.
+  derive "alpha_level" {
+    formula = below("alpha_envelope", alpha_threshold_uv * 0.5) ? 0 :
+      (at_or_above("alpha_envelope", alpha_threshold_uv * 1.5) ? 1 :
+        "alpha_envelope" / alpha_threshold_uv - 0.5)
+  }
+
+  derive "theta_level" {
+    formula = below("theta_envelope", theta_threshold_uv * 0.5) ? 0 :
+      (at_or_above("theta_envelope", theta_threshold_uv * 1.5) ? 1 :
+        "theta_envelope" / theta_threshold_uv - 0.5)
+  }
+
+  derive "delta_level" {
+    formula = below("delta_envelope", delta_threshold_uv * 0.5) ? 0 :
+      (at_or_above("delta_envelope", delta_threshold_uv * 1.5) ? 1 :
+        "delta_envelope" / delta_threshold_uv - 0.5)
+  }
+
+  // 1 while delta is at or over its threshold and under its ceiling, else 0.
+  derive "delta_in_window" {
+    formula = at_or_above("delta_envelope", delta_threshold_uv) ?
+      (below("delta_envelope", delta_ceiling_uv) ? 1 : 0) : 0
+  }
+
+  // The three thresholds and the delta ceiling. Held values, seeded from the
+  // baseline.
+  threshold "alpha_t" {
+    signal       = "alpha_envelope"
+    type         = absolute(value: alpha_threshold_uv)
+    live_tunable = true
+  }
+
+  threshold "theta_t" {
+    signal       = "theta_envelope"
+    type         = absolute(value: theta_threshold_uv)
+    live_tunable = true
+  }
+
+  threshold "delta_t" {
+    signal       = "delta_envelope"
+    type         = absolute(value: delta_threshold_uv)
+    live_tunable = true
+  }
+
+  threshold "delta_ceiling_t" {
+    signal       = "delta_envelope"
+    type         = absolute(value: delta_ceiling_uv)
+    live_tunable = true
+  }
+
+  // Gong switch: off pins these where no envelope can reach them.
+  threshold "pair_gong_gate_t" {
+    signal = "alpha_envelope"
+    type   = absolute(value: gongs ? 0 uV : 1000000000 uV)
+  }
+
+  threshold "stack_gong_gate_t" {
+    signal = "alpha_envelope"
+    type   = absolute(value: gongs ? 0 uV : 1000000000 uV)
+  }
+
+  // The ceiling again, for the guard: switching the guard off leaves the
+  // window where it is.
+  threshold "delta_high_t" {
+    signal       = "delta_envelope"
+    type         = absolute(value: delta_guard ? delta_ceiling_uv : 1000000000 uV)
+    live_tunable = true
+  }
+
+  threshold "artifact_t" {
+    signal       = "trace_level"
+    type         = absolute(value: artifact_guard ? artifact_limit_uv : 1000000000 uV)
+    live_tunable = true
+  }
+
+  threshold "drift_t" {
+    signal       = "drift_level"
+    type         = absolute(value: drift_guard ? drift_limit_uv : 1000000000 uV)
+    live_tunable = true
+  }
+
+  // Delta over its ceiling. Once it has stayed there for 5 s the sounds go
+  // quiet and no gong sounds, for as long as it stays. See THE DELTA WINDOW.
+  inhibit "delta_high" {
+    metric    = hold_for(condition: above("delta_envelope", "delta_high_t"), duration: 5 s, tolerance: 500 ms)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 1 s)
+  }
+
+  // Movement guard, as in the alpha/theta file: `hold` leaves the sounds
+  // where they were and lets no gong sound, and `kind = "artifact"` keeps
+  // those samples out of the scoring.
+  inhibit "artifact" {
+    metric    = all_of([above("trace_level", "artifact_t")])
+    threshold = absolute(value: 0.5)
+    action    = hold(release: 500 ms)
+    kind      = "artifact"
+  }
+
+  // Slow-drift guard. See GUARDS for the 3 s release.
+  inhibit "drift" {
+    metric    = all_of([above("drift_level", "drift_t")])
+    threshold = absolute(value: 0.5)
+    action    = hold(release: 3 s)
+    kind      = "artifact"
+  }
+
+  reward {
+    // Scoring only (see header): all three at once, delta in its window.
+    event = dwell(
+      condition: all_of([
+        above("alpha_envelope", "alpha_t") as "alpha",
+        above("theta_envelope", "theta_t") as "theta",
+        above("delta_envelope", "delta_t") as "delta",
+        below("delta_envelope", "delta_ceiling_t") as "delta_ceiling",
+      ]),
+      duration: 1000 ms
+    )
+  }
+
+  output {
+    // Exactly one of the three is above zero (see ONE SOUND AT A TIME).
+    // Brook: the sound while theta is under its threshold. Follows alpha,
+    // never under 15%.
+    feedback_brook = at_or_above("theta_envelope", theta_threshold_uv)
+      ? 0
+      : 0.15 + 0.85 * "alpha_level"
+    // Ocean: theta at or over its threshold, delta not in its window.
+    // Follows theta.
+    feedback_ocean = at_or_above("theta_envelope", theta_threshold_uv)
+      ? (at_or_above("delta_in_window", 0.5) ? 0 : 0.15 + 0.85 * "theta_level")
+      : 0
+    // Deep: theta at or over its threshold and delta in its window. Follows
+    // delta on the same curve, so it runs from 57.5% at the delta threshold
+    // to full at one and a half times it, or to wherever the ceiling cuts in.
+    feedback_deep = at_or_above("theta_envelope", theta_threshold_uv)
+      ? (at_or_above("delta_in_window", 0.5) ? 0.15 + 0.85 * "delta_level" : 0)
+      : 0
+    // High gong, the top pair: alpha and theta over their thresholds for
+    // `gong_hold` while delta is outside its window.
+    feedback_pair_gong = dwell_rearm(
+      condition: all_of([
+        above("alpha_envelope", "alpha_t"),
+        above("theta_envelope", "theta_t"),
+        below("delta_in_window", 0.5),
+        above("alpha_envelope", "pair_gong_gate_t"),
+      ]),
+      duration: gong_hold,
+      rearm: 2 s
+    )
+    // Low gong, the full stack: the same pair with delta inside its window.
+    feedback_stack_gong = dwell_rearm(
+      condition: all_of([
+        above("alpha_envelope", "alpha_t"),
+        above("theta_envelope", "theta_t"),
+        at_or_above("delta_in_window", 0.5),
+        above("alpha_envelope", "stack_gong_gate_t"),
+      ]),
+      duration: gong_hold,
+      rearm: 2 s
+    )
+  }
+
+  // The water is the background, so no separate background track is offered.
+  feedback {
+    version = 1
+    external_background = false
+    brook = layer {
+      output = "feedback_brook"; role = "alpha_water"; label = "Brook (alpha)"
+      priority = 10; asset_role = "brook"; attack = 3 s; release = 6 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    ocean = layer {
+      output = "feedback_ocean"; role = "theta_water"; label = "Ocean (theta)"
+      priority = 20; asset_role = "ocean"; attack = 3 s; release = 6 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    deep = layer {
+      output = "feedback_deep"; role = "delta_water"; label = "Deep (delta)"
+      priority = 30; asset_role = "deep"; attack = 3 s; release = 6 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    pair_gong = event {
+      output = "feedback_pair_gong"; role = "pair_gong"; label = "High gong (alpha and theta)"
+      priority = 40; asset_role = "gong_high"; rearm = 2 s; min_interval = 8 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    stack_gong = event {
+      output = "feedback_stack_gong"; role = "stack_gong"; label = "Low gong (all three)"
+      priority = 50; asset_role = "gong_low"; rearm = 2 s; min_interval = 8 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+  }
+
+  controls {
+    // Length of the feedback period, fixed when the protocol is compiled.
+    block_len = duration { default = 15 min; range = (15 min, 30 min); label = "Feedback length" }
+
+    // --- Basic: the three thresholds and the delta ceiling ---
+    // Each threshold is seeded at the end of the baseline so its band is over
+    // it about 45% of the time, then held. The defaults are placeholders: an
+    // unseeded session stays silent.
+    alpha_threshold_uv = voltage {
+      default      = 8.0 uV
+      range        = (0.2 uV, 100 uV)
+      label        = "Alpha threshold"
+      live_tunable = true
+      seed = percentile { from = "alpha_envelope"; window = 110 s; target_pct = 55 }
+      autopilot = proportional_step {
+        fixes     = "alpha"
+        step      = 10%
+        higher_is = "harder"
+        apply     = "auto"
+        round_to  = 0.01 uV
+        say       = "Alpha threshold"
+      }
+    }
+    theta_threshold_uv = voltage {
+      default      = 3.0 uV
+      range        = (0.2 uV, 100 uV)
+      label        = "Theta threshold"
+      live_tunable = true
+      seed = percentile { from = "theta_envelope"; window = 110 s; target_pct = 55 }
+      autopilot = proportional_step {
+        fixes     = "theta"
+        step      = 10%
+        higher_is = "harder"
+        apply     = "auto"
+        round_to  = 0.01 uV
+        say       = "Theta threshold"
+      }
+    }
+    delta_threshold_uv = voltage {
+      default      = 2.0 uV
+      range        = (0.2 uV, 100 uV)
+      label        = "Delta threshold"
+      live_tunable = true
+      seed = percentile { from = "delta_envelope"; window = 110 s; target_pct = 55 }
+      autopilot = proportional_step {
+        fixes     = "delta"
+        step      = 10%
+        higher_is = "harder"
+        apply     = "auto"
+        round_to  = 0.01 uV
+        say       = "Delta threshold"
+      }
+    }
+    // Two and a half times the baseline median of the delta envelope. No
+    // autopilot policy: it feeds a guard, and it is the operator's to move.
+    delta_ceiling_uv = voltage {
+      default      = 5.0 uV
+      range        = (0.4 uV, 300 uV)
+      label        = "Delta ceiling (seeded at baseline)"
+      live_tunable = true
+      seed = percentile { from = "delta_envelope"; window = 110 s; scale = 2.5; target_pct = 50 }
+    }
+
+    gongs = boolean {
+      default      = true
+      label        = "Gongs"
+      live_tunable = true
+    }
+
+    // --- Advanced ---
+    gong_hold = duration {
+      default      = 1 s
+      range        = (0.5 s, 5 s)
+      label        = "Time in a stage before its gong"
+      live_tunable = true
+    }
+
+    site = placement {
+      kind    = "active"
+      default = "Pz"
+      label   = "Training site"
+    }
+
+    // The one band centre (resolve-time only). Set it to the person's alpha
+    // peak, to 0.1 Hz. Theta is centred on half of it and delta on a quarter,
+    // so its range puts theta at 4-6 Hz and delta at 2-3 Hz.
+    alpha_peak_hz = frequency {
+      default      = 10 Hz
+      range        = (8 Hz, 12 Hz)
+      label        = "Alpha peak frequency (theta and delta follow at half and a quarter)"
+      live_tunable = false
+    }
+
+    delta_guard = boolean {
+      default      = true
+      label        = "Mute while delta stays over its ceiling"
+      live_tunable = true
+    }
+
+    artifact_guard = boolean {
+      default      = true
+      label        = "Movement guard"
+      live_tunable = true
+    }
+    artifact_limit_uv = voltage {
+      default      = 60 uV
+      range        = (10 uV, 500 uV)
+      label        = "Movement limit (seeded at baseline)"
+      live_tunable = true
+      seed = percentile { from = "trace_level"; window = 110 s; scale = 5.0; target_pct = 50 }
+    }
+
+    // Off unless switched on: see GUARDS.
+    drift_guard = boolean {
+      default      = false
+      label        = "Slow-drift guard (0.5-1.5 Hz)"
+      live_tunable = true
+    }
+    drift_limit_uv = voltage {
+      default      = 16 uV
+      range        = (1 uV, 500 uV)
+      label        = "Slow-drift limit (seeded at baseline)"
+      live_tunable = true
+      seed = percentile { from = "drift_level"; window = 110 s; scale = 4.0; target_pct = 50 }
+    }
+  }
+
+  // See AUTOPILOT in the header. Every number here is an untested starting
+  // point of ours; none comes from a paper.
+  autopilot {
+    evidence      = "exploratory"
+    citation      = [
+      "Peak Mind practice team 2026: the 5-25% target for all three bands together (chosen to contain where baseline-seeded lines started on six resting recordings, 5-11%), the 20-point balance margin, the tightening order, 10% steps, two clean minutes of watching and two minutes between moves. Untested starting points, not taken from any study.",
+    ]
+    rationale     = "Lines seeded at the 55th percentile put all three bands together 5-11% of the time at rest, so the target starts where they do: a higher one would lower every line from the first minute. Under 5% the full stack almost never happens and the limiter is eased; over 25% it is too easy and a threshold is raised; in between, a band over its own line more than 65% of the time is raised so that no single threshold carries the session."
+    reward_target = (5%, 25%)
+    balance_margin = 20%
+    phases        = ["training"]
+    watch         = 2 min
+    between_moves = 2 min
+    tighten_first = ["alpha", "theta", "delta"]
+    delta_ceiling = limiter { say = "Delta is over its ceiling too much of the time for the stack to hold. The person may be drowsy, or the ceiling may be set too low; it is not moved automatically." }
+    delta_high = guard { max = 15%; say = "Delta keeps staying over its ceiling and muting the sound; the person may be drifting toward sleep." }
+    artifact   = guard { max = 15%; say = "Movement keeps holding the sound; check posture and the electrode." }
+    drift      = guard { max = 15%; say = "Slow drift keeps holding the sound; check for eye movement and the electrode contact." }
+  }
+
+  // One continuous block, as in the alpha/theta file: a silent two-minute
+  // eyes-closed baseline that seeds the thresholds, then feedback. No closing
+  // muted phase (it would cut the sound instead of fading it).
+  session {
+    phases = [
+      phase { name = "baseline"; duration = 2 min;     output_muted = true },
+      phase { name = "training"; duration = block_len },
+    ]
+  }
+}

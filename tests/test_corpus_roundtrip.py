@@ -101,6 +101,12 @@ KNOWN_GAPS = {
     # section with two events and formula derives with conditionals, which
     # catalog v1 has not been shown to round-trip either. Fail closed.
     "alpha_theta_soundscape.refrain",
+    # The alpha/theta soundscape's machinery on three bands, so the same first
+    # reason ("control kind 'duration' not renderable": `block_len`,
+    # `gong_hold`) and the same unchecked shapes behind it, plus a
+    # centre-and-ratio `bandpass` and a three-stage rectified drift detector.
+    # Fail closed.
+    "delta_theta_alpha_soundscape.refrain",
     # Out of subset for THREE independent reasons, only the first of which is
     # a clean verdict. Measured at refrain v0.24.0 by removing them one at a
     # time (an earlier version of this comment claimed one reason and a

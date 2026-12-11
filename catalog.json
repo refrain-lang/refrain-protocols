@@ -1,6 +1,6 @@
 {
   "schema": "protocol-meta/1",
-  "count": 54,
+  "count": 55,
   "protocols": [
     {
       "file": "protocols/eeg/alpha_coherence.refrain",
@@ -407,6 +407,41 @@
         "requires_features": [
           "autocorr",
           "band_fanout"
+        ]
+      }
+    },
+    {
+      "file": "protocols/eeg/delta_theta_alpha_soundscape.refrain",
+      "name": "delta_theta_alpha_soundscape",
+      "draft": true,
+      "meta": {
+        "version": "1.0.0",
+        "evidence": "exploratory",
+        "description": "Untested: rewards energy at the alpha peak, half of it and a quarter of it, with brook, ocean and deep background sounds and two gongs",
+        "title": "Deep meditative state \u2014 delta/theta/alpha ladder with three water sounds",
+        "summary": "Eyes-closed posterior training, untested, where a brook follows alpha, ocean waves follow theta at half the alpha frequency, and a deeper sound follows delta at a quarter of it while delta stays inside a window.",
+        "family": "delta_theta_alpha",
+        "threshold_style": "baseline",
+        "feedback_style": "layered_texture",
+        "session_shape": "single",
+        "status": "draft",
+        "modality": "eeg",
+        "eyes": "closed",
+        "goals": [
+          "deep_meditative"
+        ],
+        "author": "Peak Mind",
+        "citation": "Peak Mind practice team 2026: an untested idea, not taken from a training study. Frequencies after the doubling series proposed by Klimesch 2013 (Front Hum Neurosci 7:766); machinery from alpha_theta_soundscape.",
+        "advanced_controls": [
+          "site",
+          "block_len",
+          "alpha_peak_hz",
+          "gong_hold",
+          "delta_guard",
+          "artifact_guard",
+          "artifact_limit_uv",
+          "drift_guard",
+          "drift_limit_uv"
         ]
       }
     },

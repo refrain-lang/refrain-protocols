@@ -3,6 +3,44 @@
 ## Unreleased
 
 ### Added
+- **`delta_theta_alpha_soundscape` 1.0.0 (draft, exploratory): an untested
+  three-band ladder on the alpha/theta soundscape's machinery.** It rewards
+  energy at the alpha peak, half of it and a quarter of it (10 / 5 / 2.5 Hz
+  by default), amplitude only. It is not a replication, it has not been run
+  on a person, and its header and guide say what it cannot tell apart: it
+  never checks timing, one sharp slow wave or an eye movement fills all three
+  windows, and at rest it is at chance. One of three sounds is current
+  (brook; ocean once theta is over its threshold; a deep sound once delta is
+  also inside a window between its threshold and a ceiling), with a high gong
+  for alpha and theta together and a low gong for all three. For a host:
+  - three layers (`feedback_brook`, `feedback_ocean`, `feedback_deep`; asset
+    roles `brook`, `ocean`, `deep`), of which exactly one is above zero at a
+    time, and two events (`feedback_pair_gong`, `feedback_stack_gong`; asset
+    roles `gong_high`, `gong_low`). No fallback outputs and no sound pack;
+  - one centre control, `alpha_peak_hz`: theta is centred on half of it and
+    delta on a quarter (`center: alpha_peak_hz / 2`), so the operator sets
+    the person's alpha peak and nothing else;
+  - `delta_ceiling_uv`, seeded at 2.5 times the baseline median of the delta
+    envelope, is the top of the window and the level at which a 5 s mute
+    starts counting; the operator moves it and autopilot never does;
+  - `drift_guard` is a new run-time switch (default off): a hold on 0.5-1.5 Hz
+    activity, for slow eye movement and electrode drift;
+  - autopilot is offered for the three thresholds (10% steps, exploratory).
+    Its target is all three together 5-25% of clean time, chosen to contain
+    where baseline-seeded lines start (5-11% on six resting recordings), so
+    it does not begin by lowering every line. Inside the range
+    `balance_margin = 20%` raises a band that is over its own line more than
+    65% of the time; over the range the alpha threshold is still raised
+    first;
+  - it needs refrain 0.32, for arithmetic on a control in a band centre.
+  Three defaults were set from the same six resting recordings as the
+  alpha/theta file (`tools/delta_theta_alpha_rest_rates.py` reproduces them,
+  and with `--noise` the chance rates): a gong after 1 s in a stage (1.2 a
+  minute; the alpha/theta file's 2 s gives 0.1), the ceiling multiple (nobody
+  awake muted), and the drift limit at four times the baseline median (the
+  sound held 0-12% of the time). Not run as a session and not checked against
+  sleep. The behavioural fuzz gate skips it; its own tests run on both
+  engines.
 - **`alpha_theta_soundscape` 1.0.0 (draft): alpha/theta with a brook and an
   ocean, after Egner & Gruzelier 2004.** A fourth alpha/theta protocol, and
   the first written as a replication of one published method: Pz, theta 5-8
