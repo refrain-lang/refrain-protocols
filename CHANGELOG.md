@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+### Added
+- **`alpha_theta_soundscape` 1.0.0 (draft): alpha/theta with a brook and an
+  ocean, after Egner & Gruzelier 2004.** A fourth alpha/theta protocol, and
+  the first written as a replication of one published method: Pz, theta 5-8
+  Hz, alpha 8-11 Hz, a silent two-minute baseline that seeds two held
+  thresholds, then 15 minutes in which ocean waves are the current sound
+  while theta is over its threshold and a brook is the rest of the time, each
+  following its own band, with a high and a low gong for a band that stays
+  over its threshold. The ocean's priority over the brook and the 1-4 Hz
+  sleep inhibit come from Ros et al. 2009. It has no ratio target, no
+  crossover gate and no autopilot. The companion guide marks every number the
+  papers do not give (the level curve, gong timing, both guard limits) as
+  ours. For a host:
+  - it plays through the `feedback` declaration only: two layers
+    (`feedback_brook`, `feedback_ocean`; asset roles `brook`, `ocean`), of
+    which exactly one is above zero at a time, and two events
+    (`feedback_alpha_gong`, `feedback_theta_gong`; asset roles `gong_high`,
+    `gong_low`). There is no `audio_gain` / `audio_chime` fallback, and it
+    names no sound pack because none exists yet: Coherence Recorder plays it
+    from a folder of four WAV files (the guide lists them);
+  - it is the first file here to declare a feedback `event`, with `rearm` and
+    `min_interval`;
+  - `gongs` is a new run-time switch (default on);
+  - it declares no `review_*` metadata, because the Recorder refuses a
+    review contract without a ratio target control and this protocol has no
+    ratio target;
+  - it has no closing muted phase, so that stopping fades the sound instead
+    of cutting it.
+  Three defaults were set from a replay of real eyes-closed EEG (six people
+  from OpenNeuro ds003478, 8.2 minutes of feedback, all awake;
+  `tools/soundscape_rest_rates.py` reproduces it): a gong after 2 s over
+  threshold (about two a minute in all, against 4.5 at 1 s), a sleep guard
+  that needs 5 s of slow activity (it never tripped on awake people and no
+  longer turns a movement into silence), and a movement limit at five times
+  the baseline level. The high gong sounds only while the brook is the
+  current sound. Not run as a session, and not checked against sleep. The behavioural fuzz gate skips it (a threshold whose value is a
+  control); its own tests run on both engines.
+
+### Fixed
+- `tests/test_alpha_theta_narrowband_melodic.py`: the audible-floor test fed
+  the engine a lone "Pz" column, which the q21 profile's linked-ears montage
+  reads as a zero input, so it passed on silence. It now feeds the amp's full
+  channel set and asserts the input is not zero. The protocol is unchanged
+  and the test still passes.
+
 ## 0.12.0 — on/off guards are run-time switches
 
 ### Changed (hosts must act)

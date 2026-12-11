@@ -1,0 +1,492 @@
+// Alpha/theta with a two-sound water background — a replication of the
+// feedback design in Egner & Gruzelier 2004 (J Neurotherapy 8(1), 43-57),
+// with two elements taken from Ros et al. 2009 (BMC Neuroscience 10:87), a
+// later study from the same lab on the same software.
+//
+// WHAT IT IS. Eyes closed, one posterior site. One of two background sounds
+// is always the current one: ocean waves while 5-8 Hz is over its threshold,
+// a brook the rest of the time. The current sound's level follows its own
+// band, and the host cross-fades between the two, so what is heard is a blend
+// that leans toward the ocean as theta spends more time over threshold. A
+// band that stays over its threshold also sounds a gong: high for alpha, low
+// for theta. There is no ratio target and no crossover gate. That is what
+// separates this file from `alpha_theta` and the two narrow-band files, which
+// all reward a theta/alpha ratio.
+//
+// ONE SOUND AT A TIME, NOT TWO LEVELS. The papers tell the person to maximise
+// the time spent hearing the theta sound, which only means something if the
+// theta sound is not always there. The software they used (EEGer) is
+// documented as cross-fading one environment sound from stream to ocean,
+// with the ocean chosen when both bands are over threshold. So exactly one
+// of `feedback_brook` and `feedback_ocean` is above zero at any moment, and
+// the smoothing between them is the host's attack time. It is also the only
+// form today's Coherence Recorder can play: its mixer has one active layer.
+//
+// WHAT COMES FROM THE SOURCES (cited in the companion guide, with links):
+//   2004  Pz; theta 5-8 Hz, alpha 8-11 Hz; smoothing time constant 0.5 s; a
+//         two-minute eyes-closed baseline with no feedback that sets the two
+//         thresholds; thresholds placed so each band is over its own 30-60%
+//         of the time, then kept within 30-65% by hand; brook level for
+//         alpha, ocean level for theta; high gong for supra-threshold alpha,
+//         low gong for supra-threshold theta; feedback suspended on gross
+//         movement artifact; 15 minutes of continuous feedback.
+//   2009  the ocean has priority over the brook when both bands are over
+//         threshold; a 1-4 Hz inhibit against sleep; a 27-minute variant.
+//   EEGer help page ("Alpha-Theta Basics"): the environment sound cross-fades
+//         from stream to ocean at an adjustable rate.
+//
+// WHAT IS OURS, because no source states it (each is a starting point that
+// has NOT been checked against recorded sessions):
+//   - the filter (fourth-order bandpass, Hilbert magnitude);
+//   - the level curve of the current sound: 15% at half its threshold or
+//     below, full at one and a half times its threshold, linear between (so
+//     the ocean, which is current only at or over its threshold, runs from
+//     57.5% to full);
+//   - the 15% floor itself, so the brook never drops out;
+//   - that the brook is the sound when neither band is over threshold;
+//   - the seed percentile (55th, i.e. over threshold 45% of the baseline, the
+//     middle of the stated 30-60%) and its 110 s window;
+//   - how long a band must stay over threshold to sound a gong (2 s), the 2 s
+//     below threshold before the same gong can sound again, and the 8 s the
+//     host is asked to leave between two gongs of one kind;
+//   - the layer attack and release times;
+//   - both guard limits: movement at five times, and slow activity at twice,
+//     the person's own baseline median, and the 5 s slow activity must last;
+//   - what the 1-4 Hz inhibit does (it mutes; the paper says only that it was
+//     "implemented to preclude" sleep);
+//   - the ending. The paper faded the sound out slowly. This file cannot
+//     express a fade and deliberately has no closing muted phase: a muted
+//     phase is an instant cut in the Recorder, where stopping a session fades
+//     over two seconds. A longer fade is the host's to add.
+//
+// THRESHOLDS ARE HELD, NOT ADAPTIVE. The paper's experimenter set them from
+// the baseline and moved them by hand. So `alpha_threshold_uv` and
+// `theta_threshold_uv` are seeded once at the end of the baseline and then
+// stay where they are until someone moves them.
+//
+// AUTOPILOT IS OFFERED, OFF UNLESS THE OPERATOR TURNS IT ON. The paper told
+// the experimenter to keep each band over its threshold 30-65% of the time.
+// The `autopilot { }` block applies that rule to the theta threshold, the one
+// that decides which sound plays: with autopilot off it only suggests, with
+// it on it moves the threshold 10% at a time. The band is the paper's; the
+// step and the timing are ours and untested. The alpha threshold has no
+// policy and stays the operator's.
+//
+// GONGS CAN BE SWITCHED OFF (`gongs`, on by default as published). An event
+// output cannot be switched by a control directly, so each gong's condition
+// carries one extra term the switch can make impossible, the way
+// `lowbeta_up_alpha_down_volume` switches its chime. How loud a gong is
+// belongs to the host and its sound pack, not to this file.
+//
+// MEASURED ON REAL EEG (2026-12-07). Six people's eyes-closed rest at Pz from
+// OpenNeuro ds003478, about 82 s of feedback each after a 60 s baseline, 8.2
+// min in all, everyone awake. `tools/soundscape_rest_rates.py` reproduces
+// these from the recordings, which are not in this repository:
+//   - gongs played per minute, both kinds together, by `gong_hold`:
+//     1 s 4.5, 2 s 2.1, 3 s 0.85, 4 s 0.49, 5 s 0.24. At 2 s that is 0.6 high
+//     and 1.5 low. At 3 s the high gong never sounded, because theta rarely
+//     stays under its threshold for three seconds. Hence 2 s;
+//   - neither guard tripped for anyone. Nobody slept, so this says nothing
+//     about whether the sleep guard catches sleep;
+//   - the whole trace peaked at 2.3 to 4.0 times its baseline median, so a
+//     movement limit at four times would sit on the largest ordinary alpha
+//     bursts. Hence five;
+//   - the ocean was the current sound 19% to 58% of the time, by person;
+//   - time over threshold after seeding ran from 23% to 58%, except one
+//     person whose alpha fell after the baseline (12% and 19%). Held
+//     thresholds need the operator, as the paper's did.
+// Measured once while choosing the defaults, on the same recordings, and not
+// produced by the tool: a sleep guard with 2 s smoothing and no minimum time
+// was up 1.6% of the time (5.5% for one person); and a stretch of a band
+// over its threshold lasted 0.5-0.7 s at the median, 1.8-2.9 s at the 90th
+// percentile.
+//
+// A MOVEMENT DOES NOT TRIP THE SLEEP GUARD. A jolt's edges reach 1-4 Hz, and
+// a mute outranks a hold, so a sleep guard with no minimum time would turn
+// every large movement into seconds of silence. Slow activity must stay over
+// its limit for 5 s (dips under half a second forgiven) before the mute. A
+// movement lifts the slow level for a second or two, so it is held and the
+// sound carries on. A disturbance that keeps the slow level up for 5 s is
+// treated as slow activity, whatever caused it.
+//
+// THE REWARD BLOCK IS FOR SCORING ONLY. `reward.event` is true while theta
+// has been over its threshold for a second; nothing sounds on it. The four
+// `feedback_*` outputs are the whole of what the person hears.
+//
+// Amp-portable: reads amp.reference. The paper referenced the left earlobe
+// and grounded the right.
+
+protocol "alpha_theta_soundscape" {
+
+  meta {
+    version         = "1.0.0"
+    evidence        = "probable"
+    description     = "Alpha/theta with brook and ocean background sounds and per-band gongs, after Egner & Gruzelier 2004"
+    title           = "Deep meditative state — alpha/theta with brook and ocean"
+    summary         = "Eyes-closed posterior training where a brook follows alpha, ocean waves follow theta, and a quiet gong marks each band staying over its baseline threshold."
+    family          = "alpha_theta"
+    threshold_style = "baseline"
+    feedback_style  = "layered_texture"
+    session_shape   = "single"
+    status          = "draft"
+    modality        = "eeg"
+    eyes            = "closed"
+    goals           = ["deep_meditative"]
+    author          = "Peak Mind"
+    citation        = "Egner & Gruzelier 2004 (J Neurotherapy 8(1), 43-57); Ros et al. 2009 (BMC Neuroscience 10:87)"
+    advanced_controls = [
+      "site",
+      "block_len",
+      "theta_lo_hz", "theta_hi_hz",
+      "alpha_lo_hz", "alpha_hi_hz",
+      "gong_hold",
+      "delta_guard", "delta_limit_uv",
+      "artifact_guard", "artifact_limit_uv",
+    ]
+  }
+
+  requires {
+    coupling    = "ac"
+    sample_rate = ">= 250 Hz"
+    impedance   = "not_required"
+    markers     = "not_required"
+  }
+
+  input "raw" {
+    montage = referential(active: site, reference: amp.reference)
+  }
+
+  // The two trained bands. The 0.5 s smoothing is the paper's time constant.
+  derive "theta_envelope" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (theta_lo_hz, theta_hi_hz), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 500 ms),
+    ]
+  }
+
+  derive "alpha_envelope" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (alpha_lo_hz, alpha_hi_hz), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 500 ms),
+    ]
+  }
+
+  // For review only: the paper scored learning as this ratio averaged over
+  // three-minute periods. Nothing in the feedback reads it. No `review_*`
+  // meta is declared: the Recorder's review contract requires a ratio target
+  // control and refuses to start a protocol that declares the rest without
+  // one. This file has no ratio target, so the Recorder falls back to finding
+  // the theta and alpha envelopes by name.
+  derive "theta_alpha_ratio" {
+    formula = "theta_envelope" / "alpha_envelope"
+  }
+
+  // Slow activity, for the sleep guard (Ros et al. 2009: 1-4 Hz). Short
+  // smoothing, so a movement's slow edge is gone again in a second or two;
+  // the guard's own 5 s minimum is what ignores a single slow wave.
+  derive "delta_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (1 Hz, 4 Hz), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 500 ms),
+    ]
+  }
+
+  // Size of the whole trace, for the movement guard. The paper set its
+  // artifact limits by eye, close around the raw 0-30 Hz trace.
+  derive "trace_level" {
+    from = "raw"
+    pipeline = [
+      bandpass(band: (1 Hz, 30 Hz), order: 4),
+      hilbert(),
+      magnitude(),
+      smooth(tau: 100 ms),
+    ]
+  }
+
+  // How far each band is into its sound: 0 at half its threshold or below,
+  // 0.5 at the threshold, 1 at one and a half times it or above.
+  derive "alpha_level" {
+    formula = below("alpha_envelope", alpha_threshold_uv * 0.5) ? 0 :
+      (at_or_above("alpha_envelope", alpha_threshold_uv * 1.5) ? 1 :
+        "alpha_envelope" / alpha_threshold_uv - 0.5)
+  }
+
+  derive "theta_level" {
+    formula = below("theta_envelope", theta_threshold_uv * 0.5) ? 0 :
+      (at_or_above("theta_envelope", theta_threshold_uv * 1.5) ? 1 :
+        "theta_envelope" / theta_threshold_uv - 0.5)
+  }
+
+  // The two gong thresholds. Held values, seeded from the baseline.
+  threshold "alpha_t" {
+    signal       = "alpha_envelope"
+    type         = absolute(value: alpha_threshold_uv)
+    live_tunable = true
+  }
+
+  threshold "theta_t" {
+    signal       = "theta_envelope"
+    type         = absolute(value: theta_threshold_uv)
+    live_tunable = true
+  }
+
+  // Gong switch: off pins these where no envelope can reach them.
+  threshold "alpha_gong_gate_t" {
+    signal = "alpha_envelope"
+    type   = absolute(value: gongs ? 0 uV : 1000000000 uV)
+  }
+
+  threshold "theta_gong_gate_t" {
+    signal = "theta_envelope"
+    type   = absolute(value: gongs ? 0 uV : 1000000000 uV)
+  }
+
+  threshold "delta_t" {
+    signal       = "delta_level"
+    type         = absolute(value: delta_guard ? delta_limit_uv : 1000000000 uV)
+    live_tunable = true
+  }
+
+  threshold "artifact_t" {
+    signal       = "trace_level"
+    type         = absolute(value: artifact_guard ? artifact_limit_uv : 1000000000 uV)
+    live_tunable = true
+  }
+
+  // Sleep guard. Once slow activity has stayed over the person's own baseline
+  // limit for 5 s the sounds go quiet and no gong sounds. The limit does not
+  // adapt during the session, so the guard stays up for as long as the slow
+  // activity does.
+  inhibit "delta" {
+    metric    = hold_for(condition: above("delta_level", "delta_t"), duration: 5 s, tolerance: 500 ms)
+    threshold = absolute(value: 0.5)
+    action    = mute(release: 1 s)
+  }
+
+  // Movement guard. The paper suspended feedback during gross fluctuations;
+  // `hold` leaves both sounds where they were and lets no gong sound, and
+  // `kind = "artifact"` keeps those samples out of the scoring.
+  inhibit "artifact" {
+    metric    = all_of([above("trace_level", "artifact_t")])
+    threshold = absolute(value: 0.5)
+    action    = hold(release: 500 ms)
+    kind      = "artifact"
+  }
+
+  reward {
+    // Scoring only (see header). The paper's instruction was to maximise the
+    // time spent hearing the theta sound.
+    event = dwell(
+      condition: all_of([
+        above("theta_envelope", "theta_t") as "theta",
+      ]),
+      duration: 1000 ms
+    )
+  }
+
+  output {
+    // Exactly one of the two is above zero (see ONE SOUND AT A TIME).
+    // Ocean: the sound while theta is at or over its threshold, whatever
+    // alpha is doing (Ros et al. 2009: the ocean "was set to have a higher
+    // priority ... when both reward conditions were met"). Follows theta.
+    feedback_ocean = at_or_above("theta_envelope", theta_threshold_uv)
+      ? 0.15 + 0.85 * "theta_level"
+      : 0
+    // Brook: the sound the rest of the time. Follows alpha, never under 15%.
+    feedback_brook = at_or_above("theta_envelope", theta_threshold_uv)
+      ? 0
+      : 0.15 + 0.85 * "alpha_level"
+    // One gong per stretch over threshold: the band must hold for
+    // `gong_hold`, and must then have been under for 2 s before the same
+    // gong can sound again. The gong belongs to the current sound: the high
+    // one needs the brook to be current (theta under its threshold), so the
+    // low gong replaces the high one as the ocean takes over, as the EEGer
+    // page describes, and two gongs are never closer than `gong_hold`.
+    feedback_alpha_gong = dwell_rearm(
+      condition: all_of([
+        above("alpha_envelope", "alpha_t"),
+        below("theta_envelope", "theta_t"),
+        above("alpha_envelope", "alpha_gong_gate_t"),
+      ]),
+      duration: gong_hold,
+      rearm: 2 s
+    )
+    feedback_theta_gong = dwell_rearm(
+      condition: all_of([
+        above("theta_envelope", "theta_t"),
+        above("theta_envelope", "theta_gong_gate_t"),
+      ]),
+      duration: gong_hold,
+      rearm: 2 s
+    )
+  }
+
+  // The water is the background, so no separate background track is offered.
+  feedback {
+    version = 1
+    external_background = false
+    brook = layer {
+      output = "feedback_brook"; role = "alpha_water"; label = "Brook (alpha)"
+      priority = 10; asset_role = "brook"; attack = 3 s; release = 6 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    ocean = layer {
+      output = "feedback_ocean"; role = "theta_water"; label = "Ocean (theta)"
+      priority = 20; asset_role = "ocean"; attack = 3 s; release = 6 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    alpha_gong = event {
+      output = "feedback_alpha_gong"; role = "alpha_gong"; label = "High gong (alpha)"
+      priority = 30; asset_role = "gong_high"; rearm = 2 s; min_interval = 8 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+    theta_gong = event {
+      output = "feedback_theta_gong"; role = "theta_gong"; label = "Low gong (theta)"
+      priority = 40; asset_role = "gong_low"; rearm = 2 s; min_interval = 8 s
+      preview = true; suppress_on_inhibit = true; suppress_on_mute = true; reset_on_gap = true
+    }
+  }
+
+  controls {
+    // Length of the feedback period, fixed when the protocol is compiled.
+    // 15 min is the 2004 paper; 27 min is the 2009 one.
+    block_len = duration { default = 15 min; range = (15 min, 27 min); label = "Feedback length" }
+
+    // --- Basic: the two thresholds ---
+    // Seeded at the end of the baseline so each band is over its threshold
+    // about 45% of the time, then held. The paper asks the operator to keep
+    // each band between 30% and 65% of time over threshold, with the same
+    // value for both where that is possible.
+    alpha_threshold_uv = voltage {
+      default      = 8.0 uV
+      range        = (0.5 uV, 100 uV)
+      label        = "Alpha threshold"
+      live_tunable = true
+      seed = percentile { from = "alpha_envelope"; window = 110 s; target_pct = 55 }
+    }
+    theta_threshold_uv = voltage {
+      default      = 6.0 uV
+      range        = (0.5 uV, 100 uV)
+      label        = "Theta threshold"
+      live_tunable = true
+      seed = percentile { from = "theta_envelope"; window = 110 s; target_pct = 55 }
+      autopilot = proportional_step {
+        fixes     = "theta"
+        step      = 10%
+        higher_is = "harder"
+        apply     = "auto"
+        round_to  = 0.1 uV
+        say       = "Theta threshold"
+      }
+    }
+
+    gongs = boolean {
+      default      = true
+      label        = "Gongs"
+      live_tunable = true
+    }
+
+    // --- Advanced ---
+    gong_hold = duration {
+      default      = 2 s
+      range        = (0.5 s, 5 s)
+      label        = "Time over threshold before a gong"
+      live_tunable = true
+    }
+
+    site = placement {
+      kind    = "active"
+      default = "Pz"
+      label   = "Training site"
+    }
+
+    // Band edges (resolve-time only). Defaults are the 2004 paper; the 2009
+    // paper used 4-7 Hz theta.
+    theta_lo_hz = frequency {
+      default      = 5 Hz
+      range        = (4 Hz, 6 Hz)
+      label        = "Theta band low edge"
+      live_tunable = false
+    }
+    theta_hi_hz = frequency {
+      default      = 8 Hz
+      range        = (7 Hz, 8 Hz)
+      label        = "Theta band high edge"
+      live_tunable = false
+    }
+    alpha_lo_hz = frequency {
+      default      = 8 Hz
+      range        = (8 Hz, 9 Hz)
+      label        = "Alpha band low edge"
+      live_tunable = false
+    }
+    alpha_hi_hz = frequency {
+      default      = 11 Hz
+      range        = (10 Hz, 13 Hz)
+      label        = "Alpha band high edge"
+      live_tunable = false
+    }
+
+    delta_guard = boolean {
+      default      = true
+      label        = "Sleep guard (1-4 Hz)"
+      live_tunable = true
+    }
+    delta_limit_uv = voltage {
+      default      = 20 uV
+      range        = (2 uV, 300 uV)
+      label        = "Slow-activity limit (seeded at baseline)"
+      live_tunable = true
+      seed = percentile { from = "delta_level"; window = 110 s; scale = 2.0; target_pct = 50 }
+    }
+
+    artifact_guard = boolean {
+      default      = true
+      label        = "Movement guard"
+      live_tunable = true
+    }
+    artifact_limit_uv = voltage {
+      default      = 60 uV
+      range        = (10 uV, 500 uV)
+      label        = "Movement limit (seeded at baseline)"
+      live_tunable = true
+      seed = percentile { from = "trace_level"; window = 110 s; scale = 5.0; target_pct = 50 }
+    }
+  }
+
+  // One continuous block, as published: a silent two-minute eyes-closed
+  // baseline that seeds the thresholds, then feedback. Not the library's
+  // two-block deep session; the papers ran no rest. No closing muted phase
+  // (see the header: it would cut the sound instead of fading it).
+  // Keeps the ocean on for a useful share of the time. See the header.
+  autopilot {
+    evidence      = "exploratory"
+    citation      = [
+      "Egner & Gruzelier 2004: thresholds adjusted by the experimenter to keep each band supra-threshold 30-65% of the time",
+      "Peak Mind practice team 2026: 10% steps, two clean minutes of watching, two minutes between moves. Untested starting points.",
+    ]
+    rationale     = "A threshold the person is over nearly all the time leaves the ocean on constantly and tells them nothing. Hold the paper's 30-65% with small steps a 15-minute session has time for."
+    reward_target = (30%, 65%)
+    phases        = ["training"]
+    watch         = 2 min
+    between_moves = 2 min
+    delta    = guard { max = 15%; say = "Slow activity keeps muting the sound; the person may be drifting toward sleep." }
+    artifact = guard { max = 15%; say = "Movement keeps holding the sound; check posture and the electrode." }
+  }
+
+  session {
+    phases = [
+      phase { name = "baseline"; duration = 2 min;     output_muted = true },
+      phase { name = "training"; duration = block_len },
+    ]
+  }
+}
